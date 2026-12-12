@@ -39,21 +39,29 @@
    - **Chrome 下载目录打通 & BFF 下载修复**：在 [browser/chrome-base/Dockerfile](../../browser/chrome-base/Dockerfile) 配置 Chromium Managed Policy（`DownloadDirectory: /data/downloads`、`PromptForDownloadLocation: false`）与 `entrypoint.sh` `~/Downloads` 软链；修复 Web BFF `validateProxyPathSegments` 对含空格/括号/中文文件名的误拦截，并透传 `Content-Disposition`（含 RFC 5987 `filename*`）、`Content-Length` 与 `X-Content-Type-Options`。
    - **稳定性、契约校验与取消响应加固**：`cdp-proxy.py` 先判定 WebSocket 升级再对普通 HTTP 请求/响应强制 `Connection: close` 防连接池复用断连；`ChromesService.stopChrome`/`restartChrome` 自动清理残留 `ai_busy`（保留 `human_takeover`）；`VncProxyGateway` 增加 5s 上游连接超时与提前断连清理；`KvdbTaskWorker` 对账超时改用 `TASK_TIMEOUT` 且缺失已删除模型时明确报错 `MODEL_ERROR`；`playwright-worker` `executeActionSequence` 支持执行中 `AbortSignal` 即时中断阻塞操作；`browser-use-worker` 防止无效 cancel 堆积 `_CANCELLED_TASKS` 并在多模态回退重跑时扣减已耗时；`CreateTaskSchema`/`CreateModelSchema` 补充 `tabStrategy: "target"` 需 `tabId` 与 `openai_compatible` 需 `baseUrl`（无 `sourceModelId` 时）校验；`services/api/Dockerfile` 增加 `git config --global http.version HTTP/1.1` 提升容器构建稳定性。
    - **高性价比功能与 UI 体验完善**：新增 `POST /api/v1/tasks/:id/retry`（`202 Accepted`）与 `GET /api/v1/tasks?limit=1..200`；抽出共享 `HumanInterventionCard` 为 `/chromes/:id` 与 `/tasks/:id` 补齐可选 `Operator note` 透传 `resumeContext.humanNote` 及一键 `Retry`；`/tasks` 新增运行中任务自动刷新开关；为 Chrome/Profile/Model/Template/Download 删除按钮补充二次确认；修复 `PromptTemplateBar` 结构化 JSON 回退、`/models` 连通性失败红色告警与 `/chromes/:id` 切换任务触发全量重加载问题。
+8. **第二轮全面去冗、高性价比功能补齐与文档清理（2026-12-12 第二轮优化）**：
+   - **冗余代码与镜像瘦身**：清理 `services/browser-manager` 已废弃的 Docker Named Volume 旧实现（`ManagedVolumeSummary`、`DockerVolumeOps`、`*ManagedVolume*`、`chromeDownloadsVolumeName`、`profileVolumeName`），统一复用 Bind Mount 模式；移除 `browser/chrome-base/Dockerfile` 中已被 `cdp-proxy.py` 替代的未用 `socat` 包；将下载文件名校验收敛至 `@ai-browser/contracts` 浏览器安全的 `parseSafeDownloadFilename`，审计日志写入收敛至 `KvdbService.recordAuditLog(actor, action, targetId, detail)` 并从 `@Req() req.clientActor` 真实记录操作者；抽取共享 `DEFAULT_ACTIONS_JSON` 消除 Web 表单重复。
+   - **高性价比新功能（无过度设计）**：
+     - API 新增 `GET /api/v1/tasks/:id/history`（查看 `taskEvents` 完整状态变更时间线）、`GET /api/v1/audit-logs`（查看全局安全操作审计流）、`DELETE /api/v1/tasks/:id`（仅终态任务可删，同步清理关联事件，运行中/队列中返回 `409`）与 `POST /api/v1/tasks/cleanup`（批量清理超过 N 天的终态历史任务）。
+     - `UnifiedTaskResultSchema` 补充可选 `instruction` / `actions` 字段，便于在 `/tasks/:id` 回看任务参数并一键生成可复制命令。
+     - Web 控制台完善：`/tasks/:id` 新增 **Copy API cURL**、**Delete** 按钮与 **Lifecycle Timeline** 事件时间线；`/tasks` 新增 **Cleanup (>7d)** 与终态任务行级删除按钮；`/` Overview 新增 **Recent Audit Trail** 表格；单测补充 `buildTaskCurlCommand` 校验。
+   - **文档清理与同步**：删除未被引用的多余草稿文件 `docs/Frontend-Design-Skill.md`；更新 [README.md](../../README.md)（修正 `cdp-proxy.py` 与 Bind Mount 目录说明）、[docs/api.md](../api.md) 与 [docs/AI/ARCHITECTURE.md](ARCHITECTURE.md) 中的新增任务/审计接口与架构描述。
 
 ## 修改过的文件
-- 镜像、契约与文档：`browser/chrome-base/{Dockerfile,entrypoint.sh}`、`services/api/Dockerfile`、`packages/contracts/src/schemas.ts`、`docs/api.md`、`docs/AI/SESSION_STATE.md`
-- 后端与 Worker：`services/api/src/{chromes/chromes.controller,chromes/chromes.service,tasks/kvdb-task.worker,tasks/tasks.controller,tasks/tasks.service,vnc/vnc-proxy.gateway}.ts`、`services/playwright-worker/src/action-executor.ts`、`services/browser-use-worker/app/{main,agent_runner}.py`
-- Web 控制台：`services/web/src/{lib/session.ts,lib/api-client.ts,components/HumanInterventionCard.tsx,components/PromptTemplateBar.tsx,app/api/backend/[...path]/route.ts,app/chromes/page.tsx,app/chromes/[id]/page.tsx,app/models/page.tsx,app/profiles/page.tsx,app/tasks/page.tsx,app/tasks/[id]/page.tsx,app/templates/page.tsx}`
-- 测试：`services/api/test/{chromes.service,kvdb-task.worker,tasks.service}.spec.ts`、`services/playwright-worker/test/action-executor.spec.ts`、`services/web/test/auth-proxy.spec.ts`、`tests/e2e/integration-flows.spec.ts`
+- 镜像、契约与文档：`browser/chrome-base/Dockerfile`、`services/api/Dockerfile`、`packages/contracts/src/schemas.ts`、`packages/contracts/tests/schemas.spec.ts`、`README.md`、`docs/api.md`、`docs/AI/ARCHITECTURE.md`、`docs/AI/SESSION_STATE.md`（并删除多余文档 `docs/Frontend-Design-Skill.md`）
+- 后端与 Worker：`services/api/src/{kvdb/kvdb.service,chromes/chromes.controller,chromes/chromes.service,tasks/kvdb-task.worker,tasks/tasks.controller,tasks/tasks.module,tasks/tasks.service,vnc/vnc-proxy.gateway}.ts`、`services/browser-manager/src/{chrome-lifecycle,docker-client,profile-volumes}.ts`、`services/playwright-worker/src/action-executor.ts`、`services/browser-use-worker/app/{main,agent_runner}.py`
+- Web 控制台：`services/web/src/{lib/session.ts,lib/api-client.ts,lib/ui-helpers.ts,components/HumanInterventionCard.tsx,components/PromptTemplateBar.tsx,components/TaskSubmitForm.tsx,app/api/backend/[...path]/route.ts,app/page.tsx,app/chromes/page.tsx,app/chromes/[id]/page.tsx,app/models/page.tsx,app/profiles/page.tsx,app/tasks/page.tsx,app/tasks/[id]/page.tsx,app/templates/page.tsx}`
+- 测试：`services/api/test/{chromes.service,kvdb-task.worker,tasks.service}.spec.ts`、`services/browser-manager/test/{docker-client,profile-volumes}.spec.ts`、`services/playwright-worker/test/action-executor.spec.ts`、`services/web/test/{auth-proxy,task-ui}.spec.ts`、`tests/e2e/integration-flows.spec.ts`
 
 ## 已运行的验证命令及结果
-- `pnpm build` / `pnpm lint` / `pnpm -r --if-present typecheck` / `pnpm test`：全部通过（`contracts` 7/7、`api` 34/34、`browser-manager` 9/9、`playwright-worker` 4/4、`web` 9/9）
-- `services/browser-use-worker/.venv/bin/{ruff,bandit,python -m pytest}`：全部通过（10/10 tests，0 Bandit issues）
-- `bash scripts/check-infra.sh` & `bash scripts/security-check.sh`：全部通过
-- 全栈 Docker 镜像重建并实机验证通过：
+- `pnpm build` / `pnpm lint` / `pnpm -r --if-present typecheck` / 各包 `vitest`：全部通过（`contracts` 7/7、`api` 34/34、`browser-manager` 9/9、`playwright-worker` 4/4、`web` 9/9）
+- `services/browser-use-worker/.venv/bin/{ruff,bandit,python -m pytest}`：全部通过（`ruff` 无告警、`bandit` 0 issues、10/10 pytest passed）
+- `bash scripts/check-infra.sh` & `bash scripts/security-check.sh`：基础设施检查与安全脚本运行通过（上游传递依赖存在 `pnpm audit` 既有告警，脚本已放行输出）
+- 全栈 Docker 镜像重建（`chrome-base`、`api`、`browser-manager`、`web`）并实机验证通过：
   - `pnpm test:e2e tests/e2e/smoke.spec.ts`：PASS（1/1）
-  - `pnpm test:e2e tests/e2e/integration-flows.spec.ts`：PASS（4/4，含 `/retry` 与容器 `/data/downloads` 策略实测）
+  - `pnpm test:e2e tests/e2e/integration-flows.spec.ts`：PASS（4/4）
   - `pnpm test:security`：PASS（4/4）
+  - 实机 `curl` 烟测 `GET /api/v1/audit-logs?limit=3` 与 `GET /api/v1/tasks/:id/history` 返回真实 `tok_*` 操作者与完整 `taskEvents` 时间线。
 
 ## 未解决问题与风险假设
 1. 遵循工程规范未执行 `git commit` / `git push`，所有变更保留在工作区等待确认。

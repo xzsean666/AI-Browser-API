@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildTaskCurlCommand,
   buildUpdateModelPayload,
   classifyModelEndpoint,
   describeTaskStatus,
@@ -152,5 +153,19 @@ describe("Task & Model UI Helpers", () => {
 
     expect(formatShortTimestamp("2026-12-12T08:30:15.123Z")).toBe("2026-12-12 08:30:15");
     expect(formatShortTimestamp("invalid-date")).toBe("invalid-date");
+
+    const curl = buildTaskCurlCommand({
+      chromeId: "chr_1",
+      tabId: null,
+      mode: "natural",
+      engine: "browser-use",
+      modelId: "mod_1",
+      model: "deepseek-chat",
+      instruction: "Check today's orders",
+      actions: null,
+    });
+    expect(curl).toContain("POST 'http://localhost:3001/api/v1/tasks'");
+    expect(curl).toContain("Bearer $API_TOKEN");
+    expect(curl).toContain("Check today'\\''s orders");
   });
 });

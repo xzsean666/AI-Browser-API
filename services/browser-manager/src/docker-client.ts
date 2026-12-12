@@ -27,12 +27,6 @@ export interface ManagedContainerSummary {
   networks: string[];
 }
 
-export interface ManagedVolumeSummary {
-  name: string;
-  labels: Record<string, string>;
-  mountpoint: string;
-}
-
 export interface DockerContainerOps {
   inspect(): Promise<{
     Id: string;
@@ -46,11 +40,6 @@ export interface DockerContainerOps {
   stop(opts?: { t?: number }): Promise<unknown>;
   restart(opts?: { t?: number }): Promise<unknown>;
   remove(opts?: { force?: boolean; v?: boolean }): Promise<unknown>;
-}
-
-export interface DockerVolumeOps {
-  inspect(): Promise<{ Name: string; Labels?: Record<string, string>; Mountpoint?: string }>;
-  remove(opts?: { force?: boolean }): Promise<unknown>;
 }
 
 export interface DockerLike {
@@ -71,13 +60,6 @@ export interface DockerLike {
   >;
   createContainer(opts: Record<string, unknown>): Promise<DockerContainerOps>;
   getContainer(idOrName: string): DockerContainerOps;
-  listVolumes(opts?: {
-    filters?: Record<string, string[]>;
-  }): Promise<{
-    Volumes?: Array<{ Name: string; Labels?: Record<string, string>; Mountpoint?: string }>;
-  }>;
-  createVolume(opts: Record<string, unknown>): Promise<unknown>;
-  getVolume(name: string): DockerVolumeOps;
 }
 
 export function parseDockerHost(dockerHost?: string): Docker.DockerOptions {
@@ -252,70 +234,5 @@ export class ManagedDockerClient {
     });
     const info = await created.inspect();
     return info.Id;
-  }
-
-  async listManagedVolumes(): Promise<ManagedVolumeSummary[]> {
-    const res = await this.docker.listVolumes({
-      filters: { label: [MANAGED_LABEL_FILTER] },
-    });
-    return (res.Volumes ?? [])
-      .filter((v) => isManagedLabels(v.Labels))
-      .map((v) => ({
-        name: v.Name,
-        labels: v.Labels ?? {},
-        mountpoint: v.Mountpoint ?? "",
-      }));
-  }
-
-  async inspectManagedVolume(volumeName: string): Promise<ManagedVolumeSummary | null> {
-    try {
-      const vol = this.docker.getVolume(volumeName);
-      const info = await vol.inspect();
-      if (!isManagedLabels(info.Labels)) {
-        throw new ManagerError(
-          403,
-          "PERMISSION_DENIED",
-          `Refusing to access unmanaged volume '${volumeName}'`,
-        );
-      }
-      return {
-        name: info.Name,
-        labels: info.Labels ?? {},
-        mountpoint: info.Mountpoint ?? "",
-      };
-    } catch (err) {
-      if (err instanceof ManagerError) throw err;
-      const status = (err as { statusCode?: number })?.statusCode;
-      if (status === 404) return null;
-      throw err;
-    }
-  }
-
-  async ensureManagedVolume(
-    volumeName: string,
-    extraLabels: Record<string, string>,
-  ): Promise<ManagedVolumeSummary> {
-    const existing = await this.inspectManagedVolume(volumeName);
-    if (existing) return existing;
-
-    await this.docker.createVolume({
-      Name: volumeName,
-      Labels: {
-        ...extraLabels,
-        [MANAGED_LABEL_KEY]: MANAGED_LABEL_VALUE,
-      },
-    });
-
-    const created = await this.inspectManagedVolume(volumeName);
-    if (!created) {
-      throw new ManagerError(500, "UNKNOWN_ERROR", `Failed to inspect created volume '${volumeName}'`);
-    }
-    return created;
-  }
-
-  async removeManagedVolume(volumeName: string): Promise<void> {
-    const existing = await this.inspectManagedVolume(volumeName);
-    if (!existing) return;
-    await this.docker.getVolume(volumeName).remove();
   }
 }

@@ -46,11 +46,11 @@
                                            +---------+----------+           |
                                                      |                      |
                                                      v                      v
-                           ================= ai-browser-browsers Network ================
-                           | chrome-<id> (Xvfb + Openbox + x11vnc + websockify + socat) |
-                           | - Internal CDP :9222, WS VNC :6080 (NOT exposed to host)   |
-                           | - Bind Mount: ./data/browsers/chrome/profiles/<profileId>    |
-                           ==============================================================
+                           ================= ai-browser-browsers Network ===================
+                           | chrome-<id> (Xvfb + Openbox + x11vnc + websockify + cdp-proxy)|
+                           | - Internal CDP :9222, WS VNC :6080 (NOT exposed to host)      |
+                           | - Bind Mount: ./data/browsers/chrome/{profiles,downloads}     |
+                           =================================================================
 ```
 
 ---
@@ -65,7 +65,7 @@
 | `services/playwright-worker` | Node.js + Playwright 无状态结构化动作执行引擎（支持 10 类 Action DSL） |
 | `services/browser-use-worker` | Python FastAPI + Browser Use 无状态自然语言执行引擎（多模型路由与人工干预检测） |
 | `services/web` | Next.js App Router 管理后台（`httpOnly` BFF 会话代理、Chrome/Profile/Task/Model/Engine 管理、内嵌 noVNC） |
-| `browser/chrome-base` | 持久化 Chrome 基础镜像（Chromium + Xvfb + Openbox + x11vnc + websockify + socat CDP 转发） |
+| `browser/chrome-base` | 持久化 Chrome 基础镜像（Chromium + Xvfb + Openbox + x11vnc + websockify + `cdp-proxy.py` 转发，下载落盘 `/data/downloads`） |
 | `config/` | 静态引擎注册表种子配置 [`engines.yml`](config/engines.yml) |
 | `scripts/` | 基础设施合规校验 [`check-infra.sh`](scripts/check-infra.sh) 与安全门禁 [`security-check.sh`](scripts/security-check.sh) |
 | `tests/` | E2E 异步冒烟（`tests/e2e/smoke.spec.ts`）、全链路集成（`tests/e2e/integration-flows.spec.ts`）、真实 LLM 全链路（`tests/e2e/real-llm-flow.spec.ts`）与运行时安全穿透套件（`tests/security/audit.spec.ts`） |

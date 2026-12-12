@@ -7,9 +7,20 @@ import type {
   ModelProvider,
   ProfileDto,
   TaskStatus,
+  UnifiedTaskResult,
   UpdateModelInput,
   VerificationMode,
 } from "@ai-browser/contracts";
+
+export const DEFAULT_ACTIONS_JSON = JSON.stringify(
+  [
+    { type: "goto", url: "https://example.com", waitUntil: "load" },
+    { type: "snapshot", includeText: true },
+    { type: "screenshot", fullPage: false },
+  ],
+  null,
+  2,
+);
 
 export const NAV_ITEMS = [
   { href: "/", label: "Overview" },
@@ -268,4 +279,37 @@ export function buildCreateTaskPayload(input: TaskPayloadDraft): CreateTaskInput
     ...base,
     actions: parsedActions,
   };
+}
+
+/** Builds a copy-ready curl snippet reproducing a task via POST /api/v1/tasks (uses $API_TOKEN placeholder). */
+export function buildTaskCurlCommand(
+  result: Pick<
+    UnifiedTaskResult,
+    "chromeId" | "tabId" | "mode" | "engine" | "modelId" | "model" | "instruction" | "actions"
+  >,
+  apiBaseUrl = "http://localhost:3001",
+): string {
+  const payload: Record<string, unknown> = {
+    chromeId: result.chromeId,
+    ...(result.tabId ? { tabId: result.tabId, tabStrategy: "target" } : { tabStrategy: "active" }),
+    mode: result.mode,
+    engine: result.engine,
+    ...(result.modelId ? { modelId: result.modelId } : {}),
+    ...(result.model && result.model !== result.modelId ? { modelName: result.model } : {}),
+  };
+
+  if (result.mode === "natural") {
+    payload.instruction = result.instruction ?? "Describe your browser task";
+  } else {
+    payload.actions = result.actions ?? JSON.parse(DEFAULT_ACTIONS_JSON);
+  }
+
+  const jsonBody = JSON.stringify(payload, null, 2).replace(/'/g, "'\\''");
+  const cleanBase = apiBaseUrl.replace(/\/+$/, "");
+  return [
+    `curl -X POST '${cleanBase}/api/v1/tasks' \\`,
+    `  -H "Authorization: Bearer $API_TOKEN" \\`,
+    `  -H "Content-Type: application/json" \\`,
+    `  -d '${jsonBody}'`,
+  ].join("\n");
 }

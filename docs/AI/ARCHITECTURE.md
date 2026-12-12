@@ -293,8 +293,10 @@ queued -> running -> verifying -> success
 - `GET /api/v1/tasks/stats` — 查询队列各状态统计计数（`waiting` / `active` / `delayed` / `completed` / `failed` / `pausedOrHuman`）
 - `GET /api/v1/tasks/:id` — 轻量查询任务当前状态与进度
 - `GET /api/v1/tasks/:id/result` — 获取统一结果 JSON（含 `ready` 标记）
+- `GET /api/v1/tasks/:id/history` — 查询任务状态流转事件历史（`task_events`）
 - `GET /api/v1/tasks/:id/events` — SSE 实时订阅任务状态与步骤变更
-- `POST /api/v1/tasks/:id/cancel`、`POST /api/v1/tasks/:id/resume`、`POST /api/v1/tasks/:id/approve`、`POST /api/v1/tasks/:id/reject`
+- `POST /api/v1/tasks/:id/cancel`、`POST /api/v1/tasks/:id/resume`、`POST /api/v1/tasks/:id/approve`、`POST /api/v1/tasks/:id/reject`、`POST /api/v1/tasks/:id/retry`
+- `DELETE /api/v1/tasks/:id`、`POST /api/v1/tasks/cleanup`、`GET /api/v1/audit-logs`
 
 ### 统一 AI API Keys、模型、引擎与产物下载
 - `GET/POST /api/v1/models`、`GET/PUT/DELETE /api/v1/models/:id`、`PUT /api/v1/models/default`、`POST /api/v1/models/:id/test`

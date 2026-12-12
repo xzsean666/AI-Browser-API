@@ -22,6 +22,23 @@ export const SafeIdentifierSchema = z
     "Identifier must be 2-63 alphanumeric characters, underscores, or hyphens starting with alphanumeric",
   );
 
+/** Validates a single-segment download filename (blocks traversal, hidden dotfiles, and control chars). */
+export function parseSafeDownloadFilename(filename: string): string | null {
+  const trimmed = filename.trim();
+  if (
+    !trimmed ||
+    trimmed.length > 255 ||
+    trimmed.startsWith(".") ||
+    trimmed.includes("/") ||
+    trimmed.includes("\\") ||
+    trimmed.includes("\0") ||
+    trimmed.includes("..")
+  ) {
+    return null;
+  }
+  return trimmed;
+}
+
 export const ApiErrorDetailSchema = z.object({
   code: ErrorCodeSchema,
   message: z.string().min(1),
@@ -510,6 +527,8 @@ export const UnifiedTaskResultSchema = z.object({
   chromeId: z.string(),
   tabId: z.string().nullable(),
   mode: EngineModeSchema,
+  instruction: z.string().nullable().optional(),
+  actions: z.array(ActionDSLSchema).nullable().optional(),
   model: z.string().nullable(),
   modelId: z.string().nullable().optional(),
   engine: z.string(),
@@ -749,3 +768,39 @@ export const ChromeDownloadFileSchema = z.object({
   downloadUrl: z.string(),
 });
 export type ChromeDownloadFile = z.infer<typeof ChromeDownloadFileSchema>;
+
+// ============================================================================
+// Task Lifecycle History, Cleanup & Audit Log DTOs
+// ============================================================================
+
+export const TaskEventDtoSchema = z.object({
+  id: z.string(),
+  taskId: z.string(),
+  eventType: z.string(),
+  status: TaskStatusSchema,
+  message: z.string(),
+  payload: z.record(z.unknown()).optional(),
+  createdAt: z.string(),
+});
+export type TaskEventDto = z.infer<typeof TaskEventDtoSchema>;
+
+export const AuditLogDtoSchema = z.object({
+  id: z.string(),
+  actor: z.string(),
+  action: z.string(),
+  targetId: z.string().nullable(),
+  detail: z.record(z.unknown()),
+  createdAt: z.string(),
+});
+export type AuditLogDto = z.infer<typeof AuditLogDtoSchema>;
+
+export const CleanupTasksSchema = z.object({
+  olderThanDays: z.number().min(0).max(365).optional().default(7),
+});
+export type CleanupTasksInput = z.input<typeof CleanupTasksSchema>;
+
+export const CleanupTasksResponseSchema = z.object({
+  deletedCount: z.number().int().nonnegative(),
+  olderThanDays: z.number().nonnegative(),
+});
+export type CleanupTasksResponse = z.infer<typeof CleanupTasksResponseSchema>;

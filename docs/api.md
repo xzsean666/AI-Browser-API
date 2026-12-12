@@ -221,12 +221,16 @@ curl -s -X POST http://localhost:3001/api/v1/tasks \
 | `GET /api/v1/tasks/stats` | 返回队列统计：`{ waiting, active, delayed, completed, failed, pausedOrHuman }` |
 | `GET /api/v1/tasks/:id` | O(1) 轻量状态查询（含 `status`、`progress`、`currentStep`、`humanReason`） |
 | `GET /api/v1/tasks/:id/result` | 获取统一结果格式（未进入终态时 `ready: false`；完成后含 `success`、`summary`、`data`、`verification`、`screenshot`、`artifacts`、`executionLog`） |
+| `GET /api/v1/tasks/:id/history` | 获取任务完整生命周期事件流（`task_events`，按时间升序） |
 | `GET /api/v1/tasks/:id/events` | SSE 事件流（`text/event-stream`），推送 `status`、`update`、`result` 与每 15s `heartbeat` 保活事件 |
 | `POST /api/v1/tasks/:id/cancel` | 取消尚未结束的任务；若运行中同步向引擎发送 `/v1/tasks/:taskId/cancel` |
-| `POST /api/v1/tasks/:id/retry` | 基于既有任务配置克隆并重新入队新任务，立即返回 `202 Accepted`（不复用原 `idempotencyKey`） |
 | `POST /api/v1/tasks/:id/resume` | 人工在 noVNC 完成登录/验证码/MFA 后恢复等待态任务（支持 `waiting_login` / `waiting_verification` / `waiting_human`，Body: `{ note? }`） |
 | `POST /api/v1/tasks/:id/approve` | 批准处于 `waiting_human` 状态的敏感动作任务（记录审计日志，清除对应步 `sensitive` 标记或设置 `resumeHint.approved=true` 并重新入队，Body: `{ note? }`） |
 | `POST /api/v1/tasks/:id/reject` | 拒绝处于 `waiting_*` 状态的任务，写入终态 `failed`（`error.code = "HUMAN_REJECTED"`）并释放 Chrome 控制权为 `idle`（Body: `{ note? }`） |
+| `POST /api/v1/tasks/:id/retry` | 基于既有任务配置克隆并重新入队新任务，立即返回 `202 Accepted`（不复用原 `idempotencyKey`） |
+| `DELETE /api/v1/tasks/:id` | 删除已处于终态（`success` / `failed` / `timeout` / `cancelled`）的任务及其事件与产物 Blob |
+| `POST /api/v1/tasks/cleanup` | 批量清理早于 `olderThanDays` 天（默认 `7`，范围 `0..365`）的终态任务及关联产物 |
+| `GET /api/v1/audit-logs` | 查询操作审计日志（支持 `?action=...&targetId=...&limit=1..200`） |
 | `GET /api/v1/artifacts/:id` | 校验 `SafeIdentifierSchema` 后从 `kvdb` Blob 分块流式下载产物（单产物上限 25MB，默认 TTL 7 天） |
 
 ### 5.4 任务状态机与人工接管流程

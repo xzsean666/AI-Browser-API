@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { Inject, Injectable } from "@nestjs/common";
 import {
   ChromeDtoSchema,
+  parseSafeDownloadFilename,
   type ChromeControlMode,
   type ChromeDownloadFile,
   type ChromeDto,
@@ -340,19 +341,11 @@ export class ChromesService {
   }
 
   private assertSafeDownloadFilename(filename: string): string {
-    const trimmed = filename.trim();
-    if (
-      !trimmed ||
-      trimmed.length > 255 ||
-      trimmed.startsWith(".") ||
-      trimmed.includes("/") ||
-      trimmed.includes("\\") ||
-      trimmed.includes("\0") ||
-      trimmed.includes("..")
-    ) {
+    const safe = parseSafeDownloadFilename(filename);
+    if (!safe) {
       throw new AppHttpException(400, "VALIDATION_ERROR", `Invalid download filename '${filename}'`);
     }
-    return trimmed;
+    return safe;
   }
 
   async listDownloads(id: string): Promise<ChromeDownloadFile[]> {
@@ -402,15 +395,15 @@ export class ChromesService {
     return this.toDto(updated);
   }
 
-  async takeoverChrome(id: string): Promise<ChromeDto> {
+  async takeoverChrome(id: string, actor = "admin"): Promise<ChromeDto> {
     const dto = await this.setControlMode(id, "human_takeover");
-    await this.writeAudit("admin", "chrome.takeover", id, { controlMode: "human_takeover" });
+    await this.kvdb.recordAuditLog(actor, "chrome.takeover", id, { controlMode: "human_takeover" });
     return dto;
   }
 
-  async releaseChrome(id: string): Promise<ChromeDto> {
+  async releaseChrome(id: string, actor = "admin"): Promise<ChromeDto> {
     const dto = await this.setControlMode(id, "idle");
-    await this.writeAudit("admin", "chrome.release", id, { controlMode: "idle" });
+    await this.kvdb.recordAuditLog(actor, "chrome.release", id, { controlMode: "idle" });
     return dto;
   }
 
@@ -424,22 +417,5 @@ export class ChromesService {
       );
     }
     return bmStatus.webSocketDebuggerUrl;
-  }
-
-  private async writeAudit(
-    actor: string,
-    action: string,
-    targetId: string,
-    detail: Record<string, unknown>,
-  ): Promise<void> {
-    const auditId = `aud_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
-    const now = new Date().toISOString();
-    await this.kvdb.auditLogs
-      .set(
-        auditId,
-        { id: auditId, actor, action, targetId, detail, createdAt: now },
-        { keys: { actor, action, targetId, createdAtMs: Date.now() } },
-      )
-      .catch(() => {});
   }
 }

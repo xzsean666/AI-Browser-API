@@ -13,6 +13,7 @@ import {
   TaskAcceptedResponseSchema,
   UnifiedTaskResultSchema,
   extractTemplateVariables,
+  parseSafeDownloadFilename,
   renderPromptTemplate,
 } from "../src/index";
 
@@ -218,5 +219,9 @@ describe("Canonical Error Codes and Async Contracts", () => {
       modelName: "nvidia/nemotron-3.5-lightning-30b-a3b",
     });
     expect(taskWithModelName.modelName).toBe("nvidia/nemotron-3.5-lightning-30b-a3b");
+
+    expect(parseSafeDownloadFilename("report (1).pdf")).toBe("report (1).pdf");
+    expect(parseSafeDownloadFilename("../secret")).toBeNull();
+    expect(parseSafeDownloadFilename(".env")).toBeNull();
   });
 });

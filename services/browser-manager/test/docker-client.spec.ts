@@ -30,38 +30,25 @@ describe("ManagedDockerClient", () => {
         Mounts: [],
       },
     ]);
-    const listVolumes = vi.fn().mockResolvedValue({
-      Volumes: [{ Name: "ai-browser-profile-p1", Labels: { "ai-browser.managed": "true" } }],
-    });
     const getContainer = vi.fn().mockReturnValue({
       inspect: vi.fn().mockResolvedValue({
-        Id: "foreign",
+        Id: "postgres",
         Name: "/postgres",
         State: { Running: true, Status: "running" },
-        Config: { Labels: { other: "1" } },
+        Config: { Labels: {} },
       }),
     });
-
     const client = new ManagedDockerClient({
       ping: vi.fn().mockResolvedValue(true),
       listContainers,
-      listVolumes,
       getContainer,
       createContainer: vi.fn(),
-      createVolume: vi.fn(),
-      getVolume: vi.fn(),
     } as unknown as DockerLike);
 
     const containers = await client.listManagedContainers();
     expect(containers).toHaveLength(1);
     expect(listContainers).toHaveBeenCalledWith({
       all: true,
-      filters: { label: [MANAGED_LABEL_FILTER] },
-    });
-
-    const volumes = await client.listManagedVolumes();
-    expect(volumes).toHaveLength(1);
-    expect(listVolumes).toHaveBeenCalledWith({
       filters: { label: [MANAGED_LABEL_FILTER] },
     });
 
@@ -72,10 +59,7 @@ describe("ManagedDockerClient", () => {
     const client = new ManagedDockerClient({
       ping: vi.fn(),
       listContainers: vi.fn(),
-      listVolumes: vi.fn(),
       createContainer: vi.fn(),
-      createVolume: vi.fn(),
-      getVolume: vi.fn(),
       getContainer: vi.fn().mockReturnValue({
         inspect: vi.fn().mockResolvedValue({
           Id: "self-id",
@@ -99,11 +83,8 @@ describe("ManagedDockerClient", () => {
     const client = new ManagedDockerClient({
       ping: vi.fn(),
       listContainers: vi.fn(),
-      listVolumes: vi.fn(),
       getContainer: vi.fn(),
       createContainer,
-      createVolume: vi.fn(),
-      getVolume: vi.fn(),
     } as unknown as DockerLike);
 
     await client.createManagedContainer({

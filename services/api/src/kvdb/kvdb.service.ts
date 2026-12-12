@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -198,5 +199,29 @@ export class KvdbService implements OnModuleInit, OnModuleDestroy {
       ...check,
       metrics: this.db.getMetrics(),
     };
+  }
+
+  /** Appends an operational audit entry without failing the caller if logging errs. */
+  async recordAuditLog(
+    actor: string,
+    action: string,
+    targetId: string | null,
+    detail: Record<string, unknown> = {},
+  ): Promise<void> {
+    const id = `aud_${crypto.randomUUID().replace(/-/g, "").slice(0, 14)}`;
+    await this.auditLogs
+      .set(
+        id,
+        {
+          id,
+          actor: actor.trim() || "admin",
+          action,
+          targetId,
+          detail,
+          createdAt: new Date().toISOString(),
+        },
+        { keys: { actor: actor.trim() || "admin", action, targetId, createdAtMs: Date.now() } },
+      )
+      .catch(() => {});
   }
 }

@@ -7,7 +7,6 @@ import {
   ProfileVolumeManager,
   downloadsRelativeStoragePath,
   profileRelativeStoragePath,
-  profileVolumeName,
   validateBrowserType,
   validateProfileId,
 } from "../src/profile-volumes";
@@ -25,7 +24,6 @@ describe("ProfileVolumeManager", () => {
     expect(validateProfileId("prof_01-dev")).toBe("prof_01-dev");
     expect(validateBrowserType("chrome")).toBe("chrome");
     expect(validateBrowserType("firefox")).toBe("firefox");
-    expect(profileVolumeName("prof_01-dev")).toBe("ai-browser-profile-prof_01-dev");
     expect(profileRelativeStoragePath("prof_01-dev")).toBe("./data/browsers/chrome/profiles/prof_01-dev");
     expect(profileRelativeStoragePath("prof_01-dev", "firefox")).toBe(
       "./data/browsers/firefox/profiles/prof_01-dev",

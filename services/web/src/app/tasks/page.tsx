@@ -1,12 +1,13 @@
 "use client";
 
-import type {
-  ChromeDto,
-  EngineDto,
-  ModelDto,
-  ProfileDto,
-  TaskQueueStats,
-  TaskStatusDto,
+import {
+  TerminalTaskStatuses,
+  type ChromeDto,
+  type EngineDto,
+  type ModelDto,
+  type ProfileDto,
+  type TaskQueueStats,
+  type TaskStatusDto,
 } from "@ai-browser/contracts";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -26,6 +27,7 @@ export default function TasksPage() {
   const [engines, setEngines] = useState<EngineDto[]>([]);
   const [statusFilter, setStatusFilter] = useState("");
   const [autoRefresh, setAutoRefresh] = useState(true);
+  const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -65,6 +67,30 @@ export default function TasksPage() {
     }, 3000);
     return () => clearTimeout(timer);
   }, [autoRefresh, hasInFlightTasks, load]);
+
+  async function handleCleanupOld() {
+    if (!window.confirm("Clean up terminal tasks (and their artifacts) older than 7 days?")) return;
+    setError(null);
+    setMessage(null);
+    try {
+      const res = await apiClient.cleanupTasks(7);
+      setMessage(`Cleaned up ${res.deletedCount} completed/failed task(s) older than ${res.olderThanDays} day(s).`);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Failed to clean up tasks");
+    }
+  }
+
+  async function handleDeleteTask(taskId: string) {
+    if (!window.confirm(`Delete task "${taskId}"?`)) return;
+    setError(null);
+    try {
+      await apiClient.deleteTask(taskId);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Failed to delete task");
+    }
+  }
 
   return (
     <div>
@@ -132,6 +158,7 @@ export default function TasksPage() {
         }}
       />
 
+      {message && <div className="card card-alert-ok">{message}</div>}
       {error && <div className="card card-alert-err">{error}</div>}
 
       <div className="card animate-enter delay-2">
@@ -155,6 +182,9 @@ export default function TasksPage() {
               <option value="failed">failed</option>
               <option value="cancelled">cancelled</option>
             </select>
+            <button type="button" className="btn secondary sm" onClick={() => void handleCleanupOld()}>
+              Cleanup (&gt;7d)
+            </button>
             <button type="button" className="btn secondary sm" onClick={() => void load()}>
               Refresh
             </button>
@@ -171,12 +201,13 @@ export default function TasksPage() {
                 <th>Mode / Engine</th>
                 <th>Step</th>
                 <th>Created</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>
               {tasks.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="muted">No tasks found.</td>
+                  <td colSpan={7} className="muted">No tasks found.</td>
                 </tr>
               ) : (
                 tasks.map((t) => {
@@ -203,6 +234,19 @@ export default function TasksPage() {
                       <td className="muted">{t.currentStep ?? "-"}</td>
                       <td className="muted mono" style={{ fontSize: 12 }}>
                         {formatShortTimestamp(t.createdAt)}
+                      </td>
+                      <td>
+                        {TerminalTaskStatuses.has(t.status) ? (
+                          <button
+                            type="button"
+                            className="btn danger sm"
+                            onClick={() => void handleDeleteTask(t.taskId)}
+                          >
+                            Delete
+                          </button>
+                        ) : (
+                          <span className="muted">-</span>
+                        )}
                       </td>
                     </tr>
                   );

@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Inject, Param, Post, Query, Res } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Inject, Param, Post, Query, Req, Res } from "@nestjs/common";
 import {
   CreateChromeSchema,
   CreateTabSchema,
@@ -57,13 +57,19 @@ export class ChromesController {
   }
 
   @Post(":id/takeover")
-  takeoverChrome(@Param("id") id: string): Promise<ChromeDto> {
-    return this.chromesService.takeoverChrome(id);
+  takeoverChrome(
+    @Param("id") id: string,
+    @Req() req?: { clientActor?: string },
+  ): Promise<ChromeDto> {
+    return this.chromesService.takeoverChrome(id, req?.clientActor ?? "admin");
   }
 
   @Post(":id/release")
-  releaseChrome(@Param("id") id: string): Promise<ChromeDto> {
-    return this.chromesService.releaseChrome(id);
+  releaseChrome(
+    @Param("id") id: string,
+    @Req() req?: { clientActor?: string },
+  ): Promise<ChromeDto> {
+    return this.chromesService.releaseChrome(id, req?.clientActor ?? "admin");
   }
 
   @Get(":id/tabs")

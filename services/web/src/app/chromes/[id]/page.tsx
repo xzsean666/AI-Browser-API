@@ -25,6 +25,7 @@ import {
 import { VncViewer } from "@/components/VncViewer";
 import { ApiClientError, apiClient } from "@/lib/api-client";
 import {
+  DEFAULT_ACTIONS_JSON,
   buildCreateTaskPayload,
   describeControlMode,
   describeTaskStatus,
@@ -32,16 +33,6 @@ import {
   resolveAutoModelSummary,
   toBffArtifactUrl,
 } from "@/lib/ui-helpers";
-
-const DEFAULT_ACTIONS_JSON = JSON.stringify(
-  [
-    { type: "goto", url: "https://example.com", waitUntil: "load" },
-    { type: "snapshot", includeText: true },
-    { type: "screenshot", fullPage: false },
-  ],
-  null,
-  2,
-);
 
 export default function ChromeDetailPage() {
   const params = useParams<{ id: string }>();

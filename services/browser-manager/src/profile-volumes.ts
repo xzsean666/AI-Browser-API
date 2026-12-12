@@ -1,6 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import { BrowserTypeSchema, SafeIdentifierSchema } from "@ai-browser/contracts";
+import {
+  BrowserTypeSchema,
+  SafeIdentifierSchema,
+  parseSafeDownloadFilename,
+} from "@ai-browser/contracts";
 import { type ManagedDockerClient, ManagerError } from "./docker-client";
 
 export const DEFAULT_BROWSER_TYPE = "chrome";
@@ -31,24 +35,11 @@ export function validateBrowserType(browserType?: string): string {
 }
 
 export function validateDownloadFilename(filename: string): string {
-  const trimmed = filename.trim();
-  if (
-    !trimmed ||
-    trimmed.length > 255 ||
-    trimmed.startsWith(".") ||
-    trimmed.includes("/") ||
-    trimmed.includes("\\") ||
-    trimmed.includes("\0") ||
-    trimmed.includes("..")
-  ) {
+  const safe = parseSafeDownloadFilename(filename);
+  if (!safe) {
     throw new ManagerError(400, "VALIDATION_ERROR", `Invalid download filename '${filename}'`);
   }
-  return trimmed;
-}
-
-export function profileVolumeName(profileId: string): string {
-  const safeId = validateProfileId(profileId);
-  return `ai-browser-profile-${safeId}`;
+  return safe;
 }
 
 export function profileRelativeStoragePath(
@@ -295,7 +286,6 @@ export class ProfileVolumeManager {
   ): Promise<string[]> {
     const safeId = validateProfileId(profileId);
     const safeType = validateBrowserType(options.browserType);
-    const legacyVolName = profileVolumeName(safeId);
     const hostDataDir = await this.resolveHostDataDir();
     const hostProfilePath = resolveSafeSubpath(
       hostDataDir,
@@ -312,9 +302,7 @@ export class ProfileVolumeManager {
         continue;
       }
       const usesBind = c.mounts.some(
-        (m) =>
-          (m.source && path.posix.normalize(m.source) === path.posix.normalize(hostProfilePath)) ||
-          m.name === legacyVolName,
+        (m) => m.source && path.posix.normalize(m.source) === path.posix.normalize(hostProfilePath),
       );
       const labelType = c.labels["ai-browser.browserType"];
       const typeMatches = !options.browserType || !labelType || labelType === safeType;
@@ -367,9 +355,6 @@ export class ProfileVolumeManager {
 
     const containerPath = resolveSafeSubpath(this.dataDir, "browsers", safeType, "profiles", safeId);
     await fs.promises.rm(containerPath, { recursive: true, force: true });
-
-    // Best-effort cleanup if a legacy Docker Named Volume existed prior to ./data migration
-    await this.dockerClient.removeManagedVolume(profileVolumeName(safeId)).catch(() => {});
     return { deleted: true, volumeName: relPath, storagePath: relPath };
   }
 }

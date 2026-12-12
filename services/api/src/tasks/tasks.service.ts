@@ -1,16 +1,22 @@
 import crypto from "node:crypto";
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import {
+  AuditLogDtoSchema,
+  CleanupTasksResponseSchema,
   TaskAcceptedResponseSchema,
+  TaskEventDtoSchema,
   TaskQueueStatsSchema,
   TaskStatusDtoSchema,
   TaskStatusSchema,
   TerminalTaskStatuses,
   UnifiedTaskResultSchema,
   WaitingTaskStatuses,
+  type AuditLogDto,
+  type CleanupTasksResponse,
   type CreateTaskInput,
   type TaskAcceptedResponse,
   type TaskDecisionRequest,
+  type TaskEventDto,
   type TaskQueueStats,
   type TaskStatus,
   type TaskStatusDto,
@@ -69,6 +75,8 @@ export class TasksService {
       chromeId: rec.chromeId,
       tabId: rec.tabId,
       mode: rec.mode,
+      instruction: rec.instruction,
+      actions: rec.actions,
       model: rec.modelName ?? rec.modelId,
       modelId: rec.modelId,
       engine: rec.engineId,
@@ -278,7 +286,7 @@ export class TasksService {
   }
 
   /** Clones an existing task's configuration into a new queued task (202 Accepted). */
-  async retryTask(taskId: string): Promise<TaskAcceptedResponse> {
+  async retryTask(taskId: string, actor = "admin"): Promise<TaskAcceptedResponse> {
     const rec = await this.kvdb.tasks.get(taskId);
     if (!rec) {
       throw new AppHttpException(404, "ELEMENT_NOT_FOUND", `Task '${taskId}' not found`);
@@ -306,8 +314,97 @@ export class TasksService {
     };
 
     const accepted = await this.createTask(input);
-    await this.writeAudit("admin", "task.retry", accepted.taskId, { sourceTaskId: taskId });
+    await this.kvdb.recordAuditLog(actor, "task.retry", accepted.taskId, { sourceTaskId: taskId });
     return accepted;
+  }
+
+  /** Returns persisted lifecycle events for a single task sorted chronologically. */
+  async getTaskHistory(taskId: string): Promise<TaskEventDto[]> {
+    const rec = await this.kvdb.tasks.get(taskId);
+    if (!rec) {
+      throw new AppHttpException(404, "ELEMENT_NOT_FOUND", `Task '${taskId}' not found`);
+    }
+    const events = await this.kvdb.taskEvents.findRecords({
+      where: { taskId },
+      sort: [{ path: "createdAtMs", direction: "asc" }],
+      limit: 200,
+    });
+    return events.map((e) => TaskEventDtoSchema.parse(e.value));
+  }
+
+  /** Lists recent operational audit logs (takeover, approve, reject, retry, cleanup, etc.). */
+  async listAuditLogs(
+    filters: { action?: string; targetId?: string; limit?: number } = {},
+  ): Promise<AuditLogDto[]> {
+    const where: Record<string, unknown> = {};
+    if (filters.action) where.action = filters.action;
+    if (filters.targetId) where.targetId = filters.targetId;
+    const rawLimit = filters.limit ?? 50;
+    const boundedLimit = Number.isFinite(rawLimit)
+      ? Math.min(200, Math.max(1, Math.trunc(rawLimit)))
+      : 50;
+
+    const logs = await this.kvdb.auditLogs.findRecords({
+      ...(Object.keys(where).length > 0 ? { where } : {}),
+      sort: [{ path: "createdAtMs", direction: "desc" }],
+      limit: boundedLimit,
+    });
+    return logs.map((l) => AuditLogDtoSchema.parse(l.value));
+  }
+
+  private async purgeTaskData(rec: TaskRecordValue): Promise<void> {
+    const events = await this.kvdb.taskEvents.findRecords({ where: { taskId: rec.taskId } });
+    for (const evt of events) {
+      await this.kvdb.taskEvents.delete(String(evt.key)).catch(() => {});
+    }
+    const artMetaList = await this.kvdb.artifactMeta.findRecords({ where: { taskId: rec.taskId } });
+    for (const art of artMetaList) {
+      await this.kvdb.artifacts.delete(art.value.blobKey).catch(() => {});
+      await this.kvdb.artifactMeta.delete(String(art.key)).catch(() => {});
+    }
+    await this.kvdb.tasks.delete(rec.taskId);
+  }
+
+  /** Deletes a single terminal task along with its events and artifact blobs. */
+  async deleteTask(taskId: string, actor = "admin"): Promise<{ deleted: true; taskId: string }> {
+    const rec = await this.kvdb.tasks.get(taskId);
+    if (!rec) {
+      throw new AppHttpException(404, "ELEMENT_NOT_FOUND", `Task '${taskId}' not found`);
+    }
+    if (!TerminalTaskStatuses.has(rec.status)) {
+      throw new AppHttpException(
+        409,
+        "VALIDATION_ERROR",
+        `Task '${taskId}' in status '${rec.status}' cannot be deleted until it reaches a terminal state`,
+      );
+    }
+    await this.purgeTaskData(rec);
+    await this.kvdb.recordAuditLog(actor, "task.delete", taskId, { status: rec.status });
+    return { deleted: true, taskId };
+  }
+
+  /** Cleans up terminal tasks (and their events/artifacts) older than `olderThanDays`. */
+  async cleanupTasks(olderThanDays = 7, actor = "admin"): Promise<CleanupTasksResponse> {
+    const cutoffMs = Date.now() - Math.max(0, olderThanDays) * 24 * 60 * 60 * 1000;
+    const candidates = await this.kvdb.tasks.findRecords({
+      where: {
+        status: { $in: Array.from(TerminalTaskStatuses) },
+      },
+      limit: 500,
+    });
+
+    let deletedCount = 0;
+    for (const rec of candidates) {
+      const finishedMs = Date.parse(rec.value.completedAt ?? rec.value.updatedAt ?? rec.value.createdAt);
+      const ts = Number.isFinite(finishedMs) ? finishedMs : Number(rec.columns.createdAtMs ?? 0);
+      if (olderThanDays === 0 || ts <= cutoffMs) {
+        await this.purgeTaskData(rec.value);
+        deletedCount += 1;
+      }
+    }
+
+    await this.kvdb.recordAuditLog(actor, "task.cleanup", null, { olderThanDays, deletedCount });
+    return CleanupTasksResponseSchema.parse({ deletedCount, olderThanDays });
   }
 
   async getQueueStats(): Promise<TaskQueueStats> {
@@ -343,7 +440,7 @@ export class TasksService {
     return this.toUnifiedResult(rec);
   }
 
-  async cancelTask(taskId: string): Promise<TaskStatusDto> {
+  async cancelTask(taskId: string, actor = "admin"): Promise<TaskStatusDto> {
     const rec = await this.kvdb.tasks.getRecord(taskId);
     if (!rec) {
       throw new AppHttpException(404, "ELEMENT_NOT_FOUND", `Task '${taskId}' not found`);
@@ -394,6 +491,7 @@ export class TasksService {
       }
     }
 
+    await this.kvdb.recordAuditLog(actor, "task.cancel", taskId, { previousStatus: current.status });
     await this.recordTaskEvent(taskId, "task.cancelled", "cancelled", "Task cancelled");
     return this.toStatusDto(updated);
   }
@@ -432,7 +530,11 @@ export class TasksService {
     return this.requeueAfterHuman(base, Number(rec.columns.createdAtMs ?? Date.now()), "resume", input.note);
   }
 
-  async approveTask(taskId: string, input: TaskDecisionRequest = {}): Promise<TaskStatusDto> {
+  async approveTask(
+    taskId: string,
+    input: TaskDecisionRequest = {},
+    actor = "admin",
+  ): Promise<TaskStatusDto> {
     const rec = await this.kvdb.tasks.getRecord(taskId);
     if (!rec) {
       throw new AppHttpException(404, "ELEMENT_NOT_FOUND", `Task '${taskId}' not found`);
@@ -471,7 +573,7 @@ export class TasksService {
       },
     };
 
-    await this.writeAudit("admin", "task.approve", taskId, { note: input.note ?? null });
+    await this.kvdb.recordAuditLog(actor, "task.approve", taskId, { note: input.note ?? null });
     return this.requeueAfterHuman(
       updatedValue,
       Number(rec.columns.createdAtMs ?? Date.now()),
@@ -480,7 +582,11 @@ export class TasksService {
     );
   }
 
-  async rejectTask(taskId: string, input: TaskDecisionRequest = {}): Promise<TaskStatusDto> {
+  async rejectTask(
+    taskId: string,
+    input: TaskDecisionRequest = {},
+    actor = "admin",
+  ): Promise<TaskStatusDto> {
     const rec = await this.kvdb.tasks.getRecord(taskId);
     if (!rec) {
       throw new AppHttpException(404, "ELEMENT_NOT_FOUND", `Task '${taskId}' not found`);
@@ -522,7 +628,7 @@ export class TasksService {
       },
     });
     await this.chromesService.setControlMode(updated.chromeId, "idle").catch(() => {});
-    await this.writeAudit("admin", "task.reject", taskId, { note: message });
+    await this.kvdb.recordAuditLog(actor, "task.reject", taskId, { note: message });
     await this.recordTaskEvent(taskId, "task.rejected", "failed", message);
 
     return this.toStatusDto(updated);
@@ -669,21 +775,5 @@ export class TasksService {
         .publish(`task:${taskId}`, this.toStatusDto(current))
         .catch(() => {});
     }
-  }
-
-  private async writeAudit(
-    actor: string,
-    action: string,
-    targetId: string,
-    detail: Record<string, unknown>,
-  ): Promise<void> {
-    const id = `aud_${crypto.randomUUID().replace(/-/g, "").slice(0, 14)}`;
-    await this.kvdb.auditLogs
-      .set(
-        id,
-        { id, actor, action, targetId, detail, createdAt: new Date().toISOString() },
-        { keys: { actor, action, targetId, createdAtMs: Date.now() } },
-      )
-      .catch(() => {});
   }
 }

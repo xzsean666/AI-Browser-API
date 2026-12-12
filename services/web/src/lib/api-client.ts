@@ -1,7 +1,9 @@
 import type {
   ApiErrorResponse,
+  AuditLogDto,
   ChromeDownloadFile,
   ChromeDto,
+  CleanupTasksResponse,
   CreateChromeInput,
   CreateModelInput,
   CreateProfileInput,
@@ -20,6 +22,7 @@ import type {
   TabDto,
   TaskAcceptedResponse,
   TaskDecisionRequest,
+  TaskEventDto,
   TaskQueueStats,
   TaskStatusDto,
   UnifiedTaskResult,
@@ -317,6 +320,37 @@ export class BrowserApiClient {
     return this.request<TaskAcceptedResponse>(`/api/backend/tasks/${encodeURIComponent(taskId)}/retry`, {
       method: "POST",
     });
+  }
+
+  getTaskHistory(taskId: string): Promise<TaskEventDto[]> {
+    return this.request<TaskEventDto[]>(`/api/backend/tasks/${encodeURIComponent(taskId)}/history`);
+  }
+
+  deleteTask(taskId: string): Promise<{ deleted: boolean; taskId: string }> {
+    return this.request<{ deleted: boolean; taskId: string }>(
+      `/api/backend/tasks/${encodeURIComponent(taskId)}`,
+      { method: "DELETE" },
+    );
+  }
+
+  cleanupTasks(olderThanDays = 7): Promise<CleanupTasksResponse> {
+    return this.request<CleanupTasksResponse>("/api/backend/tasks/cleanup", {
+      method: "POST",
+      body: JSON.stringify({ olderThanDays }),
+    });
+  }
+
+  listAuditLogs(params?: {
+    action?: string;
+    targetId?: string;
+    limit?: number;
+  }): Promise<AuditLogDto[]> {
+    const sp = new URLSearchParams();
+    if (params?.action) sp.set("action", params.action);
+    if (params?.targetId) sp.set("targetId", params.targetId);
+    if (params?.limit !== undefined) sp.set("limit", String(params.limit));
+    const qs = sp.toString();
+    return this.request<AuditLogDto[]>(`/api/backend/audit-logs${qs ? `?${qs}` : ""}`);
   }
 
   // Models / AI API Keys

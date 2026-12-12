@@ -32,10 +32,6 @@ export function chromeContainerName(chromeId: string): string {
   return `ai-browser-chrome-${validateChromeId(chromeId)}`;
 }
 
-export function chromeDownloadsVolumeName(chromeId: string): string {
-  return `ai-browser-downloads-${validateChromeId(chromeId)}`;
-}
-
 export interface ChromeLifecycleState {
   chromeId: string;
   profileId: string;
@@ -312,7 +308,6 @@ export class ChromeLifecycleManager {
 
     // Remove empty downloads dir to avoid clutter while preserving downloaded files and Profile dir (ADR-011)
     await this.profileVolumes.cleanupEmptyDownloadsDir(safeChromeId, browserType).catch(() => {});
-    await this.dockerClient.removeManagedVolume(chromeDownloadsVolumeName(safeChromeId)).catch(() => {});
 
     return { deleted: true, chromeId: safeChromeId, preservedProfileId: profileId };
   }

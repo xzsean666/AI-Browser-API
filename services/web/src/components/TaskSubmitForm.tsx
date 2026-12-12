@@ -12,7 +12,11 @@ import { type FormEvent, useState } from "react";
 import { TaskIcon } from "@/components/Icons";
 import { PromptTemplateBar } from "@/components/PromptTemplateBar";
 import { ApiClientError, apiClient } from "@/lib/api-client";
-import { buildCreateTaskPayload, resolveAutoModelSummary } from "@/lib/ui-helpers";
+import {
+  DEFAULT_ACTIONS_JSON,
+  buildCreateTaskPayload,
+  resolveAutoModelSummary,
+} from "@/lib/ui-helpers";
 
 export { buildCreateTaskPayload };
 
@@ -139,16 +143,6 @@ export interface TaskSubmitFormProps {
   onSubmitted: (taskId: string) => Promise<void> | void;
 }
 
-const DEFAULT_ACTIONS_TEMPLATE = JSON.stringify(
-  [
-    { type: "goto", url: "https://example.com", waitUntil: "load" },
-    { type: "snapshot", includeText: true },
-    { type: "screenshot", fullPage: false },
-  ],
-  null,
-  2,
-);
-
 export function TaskSubmitForm({
   chromes,
   profiles = [],
@@ -161,7 +155,7 @@ export function TaskSubmitForm({
   const [tabId, setTabId] = useState("");
   const [mode, setMode] = useState<EngineMode>("natural");
   const [instruction, setInstruction] = useState("");
-  const [actionsJson, setActionsJson] = useState(DEFAULT_ACTIONS_TEMPLATE);
+  const [actionsJson, setActionsJson] = useState(DEFAULT_ACTIONS_JSON);
   const [modelId, setModelId] = useState("");
   const [engineId, setEngineId] = useState("");
   const [priority, setPriority] = useState(5);

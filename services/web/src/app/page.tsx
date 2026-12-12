@@ -1,5 +1,6 @@
 "use client";
 
+import type { AuditLogDto } from "@ai-browser/contracts";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import {
@@ -13,9 +14,11 @@ import {
   TemplateIcon,
 } from "@/components/Icons";
 import { ApiClientError, apiClient, type HealthOverview } from "@/lib/api-client";
+import { formatShortTimestamp } from "@/lib/ui-helpers";
 
 export default function OverviewPage() {
   const [health, setHealth] = useState<HealthOverview | null>(null);
+  const [auditLogs, setAuditLogs] = useState<AuditLogDto[]>([]);
   const [stats, setStats] = useState<{
     chromes: number;
     runningChromes: number;
@@ -32,13 +35,15 @@ export default function OverviewPage() {
       try {
         const h = await apiClient.getHealth();
         if (!cancelled) setHealth(h);
-        const [chromes, profiles, taskStats, models] = await Promise.all([
+        const [chromes, profiles, taskStats, models, recentAudits] = await Promise.all([
           apiClient.listChromes(),
           apiClient.listProfiles(),
           apiClient.getTaskStats(),
           apiClient.listModels(),
+          apiClient.listAuditLogs({ limit: 8 }).catch(() => []),
         ]);
         if (!cancelled) {
+          setAuditLogs(recentAudits);
           setStats({
             chromes: chromes.length,
             runningChromes: chromes.filter((c) => c.status === "running").length,
@@ -257,6 +262,49 @@ export default function OverviewPage() {
             Monitor <code>browser-use-worker</code> and <code>playwright-worker</code> health probes and switch default routing per execution mode dynamically.
           </p>
         </div>
+      </section>
+
+      <section className="card animate-enter delay-4" style={{ marginTop: 18 }}>
+        <div className="card-header">
+          <h3 className="card-title">Recent Audit Trail</h3>
+          <span className="muted mono" style={{ fontSize: 12 }}>
+            {auditLogs.length} recent events
+          </span>
+        </div>
+        {auditLogs.length === 0 ? (
+          <p className="muted" style={{ margin: 0 }}>
+            No operator audit entries recorded yet (takeover, approve, reject, retry, delete).
+          </p>
+        ) : (
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Actor</th>
+                  <th>Action</th>
+                  <th>Target</th>
+                  <th>Detail</th>
+                </tr>
+              </thead>
+              <tbody>
+                {auditLogs.map((a) => (
+                  <tr key={a.id}>
+                    <td className="muted mono" style={{ fontSize: 12 }}>
+                      {formatShortTimestamp(a.createdAt)}
+                    </td>
+                    <td><code>{a.actor}</code></td>
+                    <td><span className="badge">{a.action}</span></td>
+                    <td><code>{a.targetId ?? "-"}</code></td>
+                    <td className="muted mono" style={{ fontSize: 12 }}>
+                      {JSON.stringify(a.detail)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
     </div>
   );

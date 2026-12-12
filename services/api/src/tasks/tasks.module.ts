@@ -5,12 +5,12 @@ import { ModelsModule } from "../models/models.module";
 import { VerifierModule } from "../verifier/verifier.module";
 import { ArtifactStorageService } from "./artifact-storage.service";
 import { KvdbTaskWorker } from "./kvdb-task.worker";
-import { ArtifactsController, TasksController } from "./tasks.controller";
+import { ArtifactsController, AuditLogsController, TasksController } from "./tasks.controller";
 import { TasksService } from "./tasks.service";
 
 @Module({
   imports: [ChromesModule, ModelsModule, EnginesModule, VerifierModule],
-  controllers: [TasksController, ArtifactsController],
+  controllers: [TasksController, ArtifactsController, AuditLogsController],
   providers: [ArtifactStorageService, TasksService, KvdbTaskWorker],
   exports: [ArtifactStorageService, TasksService, KvdbTaskWorker],
 })

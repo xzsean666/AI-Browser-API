@@ -190,6 +190,27 @@ describe("TasksService (Full Async, Idempotency & Cancel)", () => {
       expect(retriedRecord?.instruction).toBe("Check per-task modelName override");
       expect(retriedRecord?.modelId).toBe(profileKey.id);
       expect(retriedRecord?.modelName).toBe("nvidia/nemotron-3.5-lightning-30b-a3b");
+
+      // 6) getTaskHistory, listAuditLogs, deleteTask, and cleanupTasks
+      const history = await tasks.getTaskHistory(first.taskId);
+      expect(history.map((e) => e.eventType)).toEqual(["task.queued", "task.cancelled"]);
+
+      const audits = await tasks.listAuditLogs({ limit: 10 });
+      expect(audits.some((a) => a.action === "task.retry" && a.targetId === retried.taskId)).toBe(true);
+      expect(audits.some((a) => a.action === "task.cancel" && a.targetId === first.taskId)).toBe(true);
+
+      // Non-terminal task cannot be deleted
+      await expect(tasks.deleteTask(retried.taskId)).rejects.toMatchObject({ status: 409 });
+
+      // Terminal task can be deleted along with its events
+      const delRes = await tasks.deleteTask(first.taskId);
+      expect(delRes).toEqual({ deleted: true, taskId: first.taskId });
+      await expect(tasks.getTaskStatus(first.taskId)).rejects.toMatchObject({ status: 404 });
+
+      // Cleanup terminal tasks with olderThanDays: 0
+      await tasks.cancelTask(tGlobal.taskId);
+      const cleanupRes = await tasks.cleanupTasks(0);
+      expect(cleanupRes.deletedCount).toBeGreaterThanOrEqual(1);
     } finally {
       await kvdb.onModuleDestroy();
     }

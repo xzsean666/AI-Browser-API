@@ -1,26 +1,37 @@
 "use client";
 
-import type { UnifiedTaskResult } from "@ai-browser/contracts";
+import type { TaskEventDto, UnifiedTaskResult } from "@ai-browser/contracts";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { HumanInterventionCard } from "@/components/HumanInterventionCard";
 import { RefreshIcon, TaskIcon } from "@/components/Icons";
 import { ApiClientError, apiClient } from "@/lib/api-client";
-import { describeTaskStatus, toBffArtifactUrl } from "@/lib/ui-helpers";
+import {
+  buildTaskCurlCommand,
+  describeTaskStatus,
+  formatShortTimestamp,
+  toBffArtifactUrl,
+} from "@/lib/ui-helpers";
 
 export default function TaskDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const taskId = params.id;
   const [result, setResult] = useState<UnifiedTaskResult | null>(null);
+  const [history, setHistory] = useState<TaskEventDto[]>([]);
+  const [copyHint, setCopyHint] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const res = await apiClient.getTaskResult(taskId);
+      const [res, events] = await Promise.all([
+        apiClient.getTaskResult(taskId),
+        apiClient.getTaskHistory(taskId).catch(() => []),
+      ]);
       setResult(res);
+      setHistory(events);
       setError(null);
       return res;
     } catch (err) {
@@ -73,6 +84,31 @@ export default function TaskDetailPage() {
     }
   }
 
+  async function handleDelete() {
+    if (!window.confirm(`Delete task "${taskId}" and its artifacts?`)) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await apiClient.deleteTask(taskId);
+      router.push("/tasks");
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Delete failed");
+      setBusy(false);
+    }
+  }
+
+  async function handleCopyCurl() {
+    if (!result) return;
+    try {
+      const origin = typeof window !== "undefined" ? `${window.location.protocol}//${window.location.hostname}:3001` : "http://localhost:3001";
+      await navigator.clipboard.writeText(buildTaskCurlCommand(result, origin));
+      setCopyHint("Copied POST /api/v1/tasks cURL snippet (set $API_TOKEN before running).");
+      setTimeout(() => setCopyHint(null), 4000);
+    } catch {
+      setError("Clipboard access unavailable in this browser context");
+    }
+  }
+
   const screenshotUrl = toBffArtifactUrl(result?.screenshot ?? null);
   const statusInfo = result ? describeTaskStatus(result.status) : null;
 
@@ -100,6 +136,7 @@ export default function TaskDetailPage() {
       </header>
 
       {error && <div className="card card-alert-err">{error}</div>}
+      {copyHint && <div className="card card-alert-ok">{copyHint}</div>}
 
       {result && (
         <>
@@ -126,15 +163,32 @@ export default function TaskDetailPage() {
               </div>
 
               <div className="row">
+                <button
+                  type="button"
+                  className="btn secondary sm"
+                  onClick={() => void handleCopyCurl()}
+                >
+                  Copy API cURL
+                </button>
                 {result.ready ? (
-                  <button
-                    type="button"
-                    className="btn secondary"
-                    disabled={busy}
-                    onClick={() => void handleRetry()}
-                  >
-                    Retry Task
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="btn secondary"
+                      disabled={busy}
+                      onClick={() => void handleRetry()}
+                    >
+                      Retry Task
+                    </button>
+                    <button
+                      type="button"
+                      className="btn danger sm"
+                      disabled={busy}
+                      onClick={() => void handleDelete()}
+                    >
+                      Delete
+                    </button>
+                  </>
                 ) : (
                   <button
                     type="button"
@@ -243,6 +297,30 @@ export default function TaskDetailPage() {
                 </tbody>
               </table>
             </div>
+          </div>
+
+          <div className="card animate-enter delay-4">
+            <div className="card-header">
+              <h3 className="card-title">Lifecycle Timeline ({history.length})</h3>
+            </div>
+            {history.length === 0 ? (
+              <p className="muted" style={{ margin: 0 }}>No lifecycle events recorded yet.</p>
+            ) : (
+              <ul className="step-timeline">
+                {history.map((evt) => (
+                  <li key={evt.id}>
+                    <span className="muted mono" style={{ fontSize: 11.5 }}>
+                      {formatShortTimestamp(evt.createdAt)}
+                    </span>{" "}
+                    <code>{evt.eventType}</code>{" "}
+                    <span className={`badge ${describeTaskStatus(evt.status).badgeClass}`}>
+                      {evt.status}
+                    </span>{" "}
+                    — {evt.message}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </>
       )}
