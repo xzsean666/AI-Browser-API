@@ -14,6 +14,13 @@ if [ "$(id -u)" = "0" ]; then
   chown -R chrome:chrome /data/profile /data/downloads /var/log/supervisor /var/run/supervisor
 fi
 
+# Fallback symlink so default ~/Downloads also lands in mounted /data/downloads
+if [ -d /home/chrome ]; then
+  rm -rf /home/chrome/Downloads
+  ln -s /data/downloads /home/chrome/Downloads
+  chown -h chrome:chrome /home/chrome/Downloads || true
+fi
+
 # Clean up stale Chromium singleton locks from previous ungraceful exits (ADR-009)
 rm -f /data/profile/SingletonLock /data/profile/SingletonSocket /data/profile/SingletonCookie
 rm -f /tmp/.X99-lock /tmp/.X11-unix/X99

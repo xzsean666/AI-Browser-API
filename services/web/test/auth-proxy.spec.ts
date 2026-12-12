@@ -24,6 +24,13 @@ describe("Web BFF Auth & Backend Proxy Security", () => {
     expect(validateProxyPathSegments(["%2e%2e", "secret"])).toBeNull();
     expect(validateProxyPathSegments(["https://evil.com"])).toBeNull();
     expect(validateProxyPathSegments(["chromes", "chr_1", "start"])).toBe("chromes/chr_1/start");
+    expect(validateProxyPathSegments(["chromes", "chr_1", "downloads", "report (1).pdf"])).toBe(
+      "chromes/chr_1/downloads/report%20(1).pdf",
+    );
+    expect(validateProxyPathSegments(["chromes", "chr_1", "downloads", "订单 2026.csv"])).toBe(
+      "chromes/chr_1/downloads/%E8%AE%A2%E5%8D%95%202026.csv",
+    );
+    expect(validateProxyPathSegments(["chromes", "chr_1", "downloads", ".env"])).toBeNull();
 
     const unauthReq = new NextRequest("http://localhost:3000/api/backend/chromes");
     const unauthRes = await proxyGet(unauthReq, {
@@ -56,6 +63,16 @@ describe("Web BFF Auth & Backend Proxy Security", () => {
         return new Response(JSON.stringify([{ id: "chr_1" }]), {
           status: 200,
           headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url === "http://api.internal:3001/api/v1/chromes/chr_1/downloads/report%20(1).pdf") {
+        return new Response("pdf-bytes", {
+          status: 200,
+          headers: {
+            "Content-Type": "application/octet-stream",
+            "Content-Disposition": 'attachment; filename="report__1_.pdf"',
+            "Content-Length": "9",
+          },
         });
       }
       return new Response("Not found", { status: 404 });
@@ -95,8 +112,19 @@ describe("Web BFF Auth & Backend Proxy Security", () => {
     expect(proxyRes.status).toBe(200);
     expect(await proxyRes.json()).toEqual([{ id: "chr_1" }]);
 
+    const dlReq = new NextRequest(
+      "http://localhost:3000/api/backend/chromes/chr_1/downloads/report%20(1).pdf",
+      { headers: { cookie: cookiePair } },
+    );
+    const dlRes = await proxyGet(dlReq, {
+      params: Promise.resolve({ path: ["chromes", "chr_1", "downloads", "report (1).pdf"] }),
+    });
+    expect(dlRes.status).toBe(200);
+    expect(dlRes.headers.get("content-disposition")).toContain("attachment");
+    expect(dlRes.headers.get("content-length")).toBe("9");
+
     const logoutRes = await authDelete();
     expect(logoutRes.status).toBe(200);
-    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(fetchSpy).toHaveBeenCalledTimes(4);
   });
 });

@@ -178,6 +178,18 @@ describe("TasksService (Full Async, Idempotency & Cancel)", () => {
       const tOverrideRecord = await kvdb.tasks.get(tModelOverride.taskId);
       expect(tOverrideRecord?.modelId).toBe(profileKey.id);
       expect(tOverrideRecord?.modelName).toBe("nvidia/nemotron-3.5-lightning-30b-a3b");
+
+      // 5) listTasks respects limit and retryTask clones configuration into a fresh 202 queued task
+      const limited = await tasks.listTasks({ limit: 2 });
+      expect(limited).toHaveLength(2);
+
+      const retried = await tasks.retryTask(tModelOverride.taskId);
+      expect(retried.status).toBe("queued");
+      expect(retried.taskId).not.toBe(tModelOverride.taskId);
+      const retriedRecord = await kvdb.tasks.get(retried.taskId);
+      expect(retriedRecord?.instruction).toBe("Check per-task modelName override");
+      expect(retriedRecord?.modelId).toBe(profileKey.id);
+      expect(retriedRecord?.modelName).toBe("nvidia/nemotron-3.5-lightning-30b-a3b");
     } finally {
       await kvdb.onModuleDestroy();
     }

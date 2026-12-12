@@ -77,4 +77,28 @@ describe("executeActionSequence", () => {
     expect(page.click).not.toHaveBeenCalled();
     expect(res.executionLog.at(-1)?.status).toBe("paused");
   });
+
+  it("aborts an in-flight blocking step immediately when AbortSignal fires", async () => {
+    const page = createMockPage();
+    page.waitForSelector = vi.fn().mockImplementation(
+      () => new Promise(() => undefined),
+    );
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 30);
+
+    const started = Date.now();
+    const res = await executeActionSequence({
+      taskId: "tsk_abort_inflight",
+      page,
+      targetId: "TAB1",
+      maxSteps: 5,
+      signal: controller.signal,
+      actions: [{ type: "waitFor", selector: "#never-appears", timeoutMs: 30_000 }],
+    });
+
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(res.executionStatus).toBe("cancelled");
+    expect(res.errorCode).toBe("TASK_CANCELLED");
+    expect(res.executionLog.at(-1)?.status).toBe("skipped");
+  });
 });

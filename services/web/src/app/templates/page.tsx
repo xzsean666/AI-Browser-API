@@ -336,14 +336,15 @@ export default function TemplatesPage() {
                       <button
                         type="button"
                         className="btn danger sm"
-                        onClick={() =>
+                        onClick={() => {
+                          if (!window.confirm(`Delete template "${t.name}"?`)) return;
                           void apiClient
                             .deleteTemplate(t.id)
                             .then(() => load())
                             .catch((err) =>
                               setError(err instanceof ApiClientError ? err.message : "Delete failed"),
-                            )
-                        }
+                            );
+                        }}
                       >
                         Delete
                       </button>

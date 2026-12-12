@@ -335,6 +335,49 @@ describe("KvdbTaskWorker (Chrome Mutex, Delay Reschedule & Human Approve/Reject)
         }),
       ).rejects.toThrow("Temporary 502");
       expect((await tasks.getTaskStatus(t2.taskId)).status).toBe("queued");
+
+      // 4. Task referencing a deleted model fails explicitly with MODEL_ERROR
+      const tempModel = await models.createModel({
+        name: "ephemeral-model",
+        provider: "openai",
+        modelName: "gpt-4o-mini",
+        apiKey: "sk-ephemeral-123456",
+      });
+      await engines.syncSeedEngines([
+        {
+          id: "browser-use",
+          name: "Browser Use",
+          url: "http://browser-use-worker:8000",
+          modes: ["natural"],
+          defaultForModes: ["natural"],
+          maxConcurrency: 2,
+          enabled: true,
+        },
+      ]);
+      const tDeletedModel = await tasks.createTask({
+        chromeId: "chr_rec",
+        tabStrategy: "active",
+        mode: "natural",
+        instruction: "Run with ephemeral model",
+        modelId: tempModel.id,
+      });
+      await models.deleteModel(tempModel.id);
+
+      await worker.processJob({
+        id: "j_deleted_model",
+        state: "active",
+        priority: 95,
+        runAt: Date.now(),
+        attempts: 1,
+        maxAttempts: 3,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        payload: { taskId: tDeletedModel.taskId },
+      });
+      const deletedModelRes = await tasks.getTaskResult(tDeletedModel.taskId);
+      expect(deletedModelRes.status).toBe("failed");
+      expect(deletedModelRes.error?.code).toBe("MODEL_ERROR");
+      expect((await chromes.getChrome("chr_rec")).controlMode).toBe("idle");
     } finally {
       await kvdb.onModuleDestroy();
     }

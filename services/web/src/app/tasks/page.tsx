@@ -25,6 +25,7 @@ export default function TasksPage() {
   const [models, setModels] = useState<ModelDto[]>([]);
   const [engines, setEngines] = useState<EngineDto[]>([]);
   const [statusFilter, setStatusFilter] = useState("");
+  const [autoRefresh, setAutoRefresh] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -53,6 +54,18 @@ export default function TasksPage() {
     void load();
   }, [load]);
 
+  const hasInFlightTasks = tasks.some(
+    (t) => t.status === "queued" || t.status === "running" || t.status === "verifying",
+  );
+
+  useEffect(() => {
+    if (!autoRefresh || !hasInFlightTasks) return;
+    const timer = setTimeout(() => {
+      void load();
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [autoRefresh, hasInFlightTasks, load]);
+
   return (
     <div>
       <header className="page-header animate-enter">
@@ -66,10 +79,19 @@ export default function TasksPage() {
             Submit natural-language AI jobs or deterministic Action DSL batches with per-Chrome exclusive locking, idempotency protection, and tiered verification.
           </p>
         </div>
-        <button type="button" className="btn secondary" onClick={() => void load()}>
-          <RefreshIcon width={14} height={14} />
-          Refresh Queue
-        </button>
+        <div className="row">
+          <button
+            type="button"
+            className="btn secondary sm"
+            onClick={() => setAutoRefresh((v) => !v)}
+          >
+            Auto-Refresh: {autoRefresh ? "ON" : "OFF"}
+          </button>
+          <button type="button" className="btn secondary" onClick={() => void load()}>
+            <RefreshIcon width={14} height={14} />
+            Refresh Queue
+          </button>
+        </div>
       </header>
 
       {stats && (

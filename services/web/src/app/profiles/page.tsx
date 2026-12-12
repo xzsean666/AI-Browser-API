@@ -71,6 +71,9 @@ export default function ProfilesPage() {
   }
 
   async function handleDelete(id: string) {
+    if (!window.confirm(`Delete persistent Profile "${id}" and all its stored cookies/data?`)) {
+      return;
+    }
     setError(null);
     try {
       await apiClient.deleteProfile(id);

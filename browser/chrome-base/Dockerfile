@@ -37,6 +37,14 @@ RUN groupadd -g 1000 chrome \
 # Lightweight internal CDP HTTP Host-header & WebSocket relay (listens on 0.0.0.0:9222 -> 127.0.0.1:9223)
 # Rewrites incoming Host header so Chromium accepts Docker service names (e.g. ai-browser-chrome-xxx:9222)
 # and rewrites /json/* webSocketDebuggerUrl host back to the caller Host header.
+RUN mkdir -p /etc/chromium/policies/managed \
+    && cat <<'JSON' > /etc/chromium/policies/managed/ai-browser.json
+{
+  "DownloadDirectory": "/data/downloads",
+  "PromptForDownloadLocation": false
+}
+JSON
+
 RUN cat <<'PY' > /usr/local/bin/cdp-proxy.py
 #!/usr/bin/env python3
 import asyncio
@@ -72,16 +80,24 @@ async def handle_client(client_reader: asyncio.StreamReader, client_writer: asyn
         header_text = header_bytes.decode("latin1")
         lines = header_text.split("\r\n")
         orig_host = f"127.0.0.1:{LISTEN_PORT}"
-        is_upgrade = False
+        is_upgrade = any(
+            line.lower().startswith("upgrade:") and "websocket" in line.lower()
+            for line in lines[1:]
+        )
         new_lines = []
         for idx, line in enumerate(lines):
             if idx > 0 and line.lower().startswith("host:"):
                 orig_host = line.split(":", 1)[1].strip()
                 new_lines.append(f"Host: 127.0.0.1:{TARGET_PORT}")
+            elif idx > 0 and line.lower().startswith("connection:") and not is_upgrade:
+                # Force single-request HTTP close for /json/* polling so pooled clients do not reuse a closed socket
+                continue
             else:
-                if idx > 0 and line.lower().startswith("upgrade:") and "websocket" in line.lower():
-                    is_upgrade = True
                 new_lines.append(line)
+
+        if not is_upgrade:
+            insert_at = max(1, len(new_lines) - 2)
+            new_lines.insert(insert_at, "Connection: close")
 
         rewritten = "\r\n".join(new_lines).encode("latin1")
         upstream_writer.write(rewritten)
@@ -126,10 +142,15 @@ async def handle_client(client_reader: asyncio.StreamReader, client_writer: asyn
             body = body_text.encode("utf-8")
             updated_lines = []
             for line in resp_lines:
-                if line.lower().startswith("content-length:"):
+                low_line = line.lower()
+                if low_line.startswith("content-length:"):
                     updated_lines.append(f"Content-Length: {len(body)}")
+                elif low_line.startswith("connection:"):
+                    continue
                 else:
                     updated_lines.append(line)
+            insert_at = max(1, len(updated_lines) - 2)
+            updated_lines.insert(insert_at, "Connection: close")
             resp_head = "\r\n".join(updated_lines).encode("latin1")
 
         client_writer.write(resp_head + body)

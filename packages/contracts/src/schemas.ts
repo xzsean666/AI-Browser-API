@@ -286,6 +286,13 @@ export const CreateModelSchema = z
         message: "Either apiKey or sourceModelId must be provided",
       });
     }
+    if (val.provider === "openai_compatible" && !val.baseUrl && !val.sourceModelId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["baseUrl"],
+        message: "baseUrl is required for provider 'openai_compatible'",
+      });
+    }
   });
 export type CreateModelInput = z.input<typeof CreateModelSchema>;
 
@@ -392,6 +399,13 @@ export const CreateTaskSchema = z
     webhookUrl: z.string().url().optional(),
   })
   .superRefine((val, ctx) => {
+    if (val.tabStrategy === "target" && !val.tabId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["tabId"],
+        message: "tabId is required when tabStrategy is 'target'",
+      });
+    }
     if (val.mode === "natural") {
       if (!val.instruction || val.instruction.trim().length === 0) {
         ctx.addIssue({

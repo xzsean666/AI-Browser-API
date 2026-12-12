@@ -2,14 +2,16 @@
 
 import type { UnifiedTaskResult } from "@ai-browser/contracts";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { HumanInterventionCard } from "@/components/HumanInterventionCard";
 import { RefreshIcon, TaskIcon } from "@/components/Icons";
 import { ApiClientError, apiClient } from "@/lib/api-client";
-import { describeTaskStatus, getHumanInterventionActions, toBffArtifactUrl } from "@/lib/ui-helpers";
+import { describeTaskStatus, toBffArtifactUrl } from "@/lib/ui-helpers";
 
 export default function TaskDetailPage() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
   const taskId = params.id;
   const [result, setResult] = useState<UnifiedTaskResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -59,7 +61,18 @@ export default function TaskDetailPage() {
     }
   }
 
-  const humanUi = result ? getHumanInterventionActions(result.status) : null;
+  async function handleRetry() {
+    setBusy(true);
+    setError(null);
+    try {
+      const accepted = await apiClient.retryTask(taskId);
+      router.push(`/tasks/${accepted.taskId}`);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Retry failed");
+      setBusy(false);
+    }
+  }
+
   const screenshotUrl = toBffArtifactUrl(result?.screenshot ?? null);
   const statusInfo = result ? describeTaskStatus(result.status) : null;
 
@@ -113,7 +126,16 @@ export default function TaskDetailPage() {
               </div>
 
               <div className="row">
-                {!result.ready && (
+                {result.ready ? (
+                  <button
+                    type="button"
+                    className="btn secondary"
+                    disabled={busy}
+                    onClick={() => void handleRetry()}
+                  >
+                    Retry Task
+                  </button>
+                ) : (
                   <button
                     type="button"
                     className="btn danger"
@@ -127,69 +149,15 @@ export default function TaskDetailPage() {
             </div>
           </div>
 
-          {humanUi?.showResume && (
-            <div className="card card-alert-warn animate-enter">
-              <h3 className="card-title" style={{ marginBottom: 8 }}>
-                Manual Login / Verification Required
-              </h3>
-              <p className="muted" style={{ marginTop: 0 }}>
-                Open the Chrome remote desktop to finish login, CAPTCHA, or MFA manually, then click Resume.
-              </p>
-              <div className="row">
-                <Link href={`/chromes/${result.chromeId}`} className="btn secondary">
-                  Open Remote Desktop
-                </Link>
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={busy}
-                  onClick={() => void handleAction(() => apiClient.resumeTask(taskId))}
-                >
-                  Resume Task
-                </button>
-                <button
-                  type="button"
-                  className="btn danger"
-                  disabled={busy}
-                  onClick={() => void handleAction(() => apiClient.rejectTask(taskId))}
-                >
-                  Abort
-                </button>
-              </div>
-            </div>
-          )}
-
-          {humanUi?.showApproveReject && (
-            <div className="card card-alert-warn animate-enter">
-              <h3 className="card-title" style={{ marginBottom: 8 }}>
-                Sensitive Action Awaiting Approval
-              </h3>
-              <p className="muted" style={{ marginTop: 0 }}>
-                Inspect the pre-action screenshot or open the remote desktop before approving execution.
-              </p>
-              <div className="row">
-                <Link href={`/chromes/${result.chromeId}`} className="btn secondary">
-                  Inspect Browser (noVNC)
-                </Link>
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={busy}
-                  onClick={() => void handleAction(() => apiClient.approveTask(taskId))}
-                >
-                  Approve
-                </button>
-                <button
-                  type="button"
-                  className="btn danger"
-                  disabled={busy}
-                  onClick={() => void handleAction(() => apiClient.rejectTask(taskId))}
-                >
-                  Reject
-                </button>
-              </div>
-            </div>
-          )}
+          <HumanInterventionCard
+            status={result.status}
+            chromeId={result.chromeId}
+            busy={busy}
+            showChromeLink
+            onResume={(note) => handleAction(() => apiClient.resumeTask(taskId, note ? { note } : {}))}
+            onApprove={(note) => handleAction(() => apiClient.approveTask(taskId, note ? { note } : {}))}
+            onReject={(note) => handleAction(() => apiClient.rejectTask(taskId, note ? { note } : {}))}
+          />
 
           {result.error && (
             <div className="card card-alert-err animate-enter">

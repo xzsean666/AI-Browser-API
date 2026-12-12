@@ -100,9 +100,13 @@ export class ChromesController {
   ): Promise<void> {
     const file = await this.chromesService.getDownloadFile(id, filename);
     const safeHeaderName = file.filename.replace(/[^a-zA-Z0-9._-]/g, "_");
+    const encodedName = encodeURIComponent(file.filename);
     res.setHeader("Content-Type", "application/octet-stream");
     res.setHeader("Content-Length", String(file.buffer.length));
-    res.setHeader("Content-Disposition", `attachment; filename="${safeHeaderName}"`);
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="${safeHeaderName}"; filename*=UTF-8''${encodedName}`,
+    );
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.send(file.buffer);
   }

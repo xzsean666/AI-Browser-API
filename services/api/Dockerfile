@@ -11,7 +11,8 @@ COPY packages/contracts ./packages/contracts
 COPY services/api ./services/api
 
 # Remove host-local override inside container build so kvdb-sdk is fetched from locked Git commit
-RUN sed -i '/^overrides:/,$d' pnpm-workspace.yaml \
+RUN git config --global http.version HTTP/1.1 \
+    && sed -i '/^overrides:/,$d' pnpm-workspace.yaml \
     && pnpm --filter @ai-browser/api... install --no-frozen-lockfile \
     && pnpm --filter @ai-browser/contracts build \
     && pnpm --filter @ai-browser/api build

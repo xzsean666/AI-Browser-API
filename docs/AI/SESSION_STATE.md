@@ -35,19 +35,24 @@
    - Web `/models` 新增复用已有密钥下拉框与行内 `Add Model (Same Key)` 快捷克隆按钮、`Key #...` 指纹标识；`TaskAdvancedFields` 新增可选 `Model ID Override`。
    - 创建被 `.gitignore` 忽略的 `.env.e2e.local`（包含 NVIDIA NIM 与 `nvidia/nemotron-3.5-lightning-30b-a3b`），新增真实环境全链路测试 `tests/e2e/real-llm-flow.spec.ts` 与文档 [`docs/real-e2e-testing.md`](../real-e2e-testing.md)。
 
+7. **全面工程审计、缺陷修复与高性价比体验增强（2026-12-12 审计加固）**：
+   - **Chrome 下载目录打通 & BFF 下载修复**：在 [browser/chrome-base/Dockerfile](../../browser/chrome-base/Dockerfile) 配置 Chromium Managed Policy（`DownloadDirectory: /data/downloads`、`PromptForDownloadLocation: false`）与 `entrypoint.sh` `~/Downloads` 软链；修复 Web BFF `validateProxyPathSegments` 对含空格/括号/中文文件名的误拦截，并透传 `Content-Disposition`（含 RFC 5987 `filename*`）、`Content-Length` 与 `X-Content-Type-Options`。
+   - **稳定性、契约校验与取消响应加固**：`cdp-proxy.py` 先判定 WebSocket 升级再对普通 HTTP 请求/响应强制 `Connection: close` 防连接池复用断连；`ChromesService.stopChrome`/`restartChrome` 自动清理残留 `ai_busy`（保留 `human_takeover`）；`VncProxyGateway` 增加 5s 上游连接超时与提前断连清理；`KvdbTaskWorker` 对账超时改用 `TASK_TIMEOUT` 且缺失已删除模型时明确报错 `MODEL_ERROR`；`playwright-worker` `executeActionSequence` 支持执行中 `AbortSignal` 即时中断阻塞操作；`browser-use-worker` 防止无效 cancel 堆积 `_CANCELLED_TASKS` 并在多模态回退重跑时扣减已耗时；`CreateTaskSchema`/`CreateModelSchema` 补充 `tabStrategy: "target"` 需 `tabId` 与 `openai_compatible` 需 `baseUrl`（无 `sourceModelId` 时）校验；`services/api/Dockerfile` 增加 `git config --global http.version HTTP/1.1` 提升容器构建稳定性。
+   - **高性价比功能与 UI 体验完善**：新增 `POST /api/v1/tasks/:id/retry`（`202 Accepted`）与 `GET /api/v1/tasks?limit=1..200`；抽出共享 `HumanInterventionCard` 为 `/chromes/:id` 与 `/tasks/:id` 补齐可选 `Operator note` 透传 `resumeContext.humanNote` 及一键 `Retry`；`/tasks` 新增运行中任务自动刷新开关；为 Chrome/Profile/Model/Template/Download 删除按钮补充二次确认；修复 `PromptTemplateBar` 结构化 JSON 回退、`/models` 连通性失败红色告警与 `/chromes/:id` 切换任务触发全量重加载问题。
+
 ## 修改过的文件
-- 契约与服务：`packages/contracts/src/schemas.ts`、`pnpm-workspace.yaml`、`services/api/src/{common/crypto.service,kvdb/schemas,models/model-client.service,models/models.service,tasks/tasks.service,tasks/kvdb-task.worker,verifier/result-analyzer.service}.ts`
-- 引擎与容器管理：`services/browser-manager/src/{docker-client,chrome-lifecycle,profile-volumes,routes/chromes}.ts`、`services/playwright-worker/src/cdp-runner.ts`、`services/browser-use-worker/app/{schemas,agent_runner}.py`
-- Web 与编排：`docker-compose.yml`、`services/web/src/{lib/api-client.ts,lib/ui-helpers.ts,components/VncViewer.tsx,components/PromptTemplateBar.tsx,components/TaskSubmitForm.tsx,app/models/page.tsx,app/chromes/[id]/page.tsx,app/templates/page.tsx}`
-- 测试与文档：`packages/contracts/tests/schemas.spec.ts`、`services/api/test/*`、`services/browser-manager/test/*`、`services/playwright-worker/test/server.spec.ts`、`services/browser-use-worker/tests/test_agent_runner.py`、`services/web/test/*`、`tests/e2e/{integration-flows,real-llm-flow}.spec.ts`、`README.md`、`docs/{api,deployment,real-e2e-testing}.md`、`docs/AI/{ARCHITECTURE,DECISIONS,GOAL,TASK_INDEX,SESSION_STATE}.md`、`docs/AI/tasks/TASK-036.md` ~ `TASK-045.md`
+- 镜像、契约与文档：`browser/chrome-base/{Dockerfile,entrypoint.sh}`、`services/api/Dockerfile`、`packages/contracts/src/schemas.ts`、`docs/api.md`、`docs/AI/SESSION_STATE.md`
+- 后端与 Worker：`services/api/src/{chromes/chromes.controller,chromes/chromes.service,tasks/kvdb-task.worker,tasks/tasks.controller,tasks/tasks.service,vnc/vnc-proxy.gateway}.ts`、`services/playwright-worker/src/action-executor.ts`、`services/browser-use-worker/app/{main,agent_runner}.py`
+- Web 控制台：`services/web/src/{lib/session.ts,lib/api-client.ts,components/HumanInterventionCard.tsx,components/PromptTemplateBar.tsx,app/api/backend/[...path]/route.ts,app/chromes/page.tsx,app/chromes/[id]/page.tsx,app/models/page.tsx,app/profiles/page.tsx,app/tasks/page.tsx,app/tasks/[id]/page.tsx,app/templates/page.tsx}`
+- 测试：`services/api/test/{chromes.service,kvdb-task.worker,tasks.service}.spec.ts`、`services/playwright-worker/test/action-executor.spec.ts`、`services/web/test/auth-proxy.spec.ts`、`tests/e2e/integration-flows.spec.ts`
 
 ## 已运行的验证命令及结果
-- `pnpm build` / `pnpm lint` / `pnpm -r --if-present typecheck` / `pnpm test`：全部通过（`contracts` 7/7、`api` 33/33、`browser-manager` 9/9、`playwright-worker` 3/3、`web` 8/8）
-- `services/browser-use-worker/.venv/bin/{ruff,bandit,python -m pytest}`：全部通过（9/9 tests，0 Bandit issues）
+- `pnpm build` / `pnpm lint` / `pnpm -r --if-present typecheck` / `pnpm test`：全部通过（`contracts` 7/7、`api` 34/34、`browser-manager` 9/9、`playwright-worker` 4/4、`web` 9/9）
+- `services/browser-use-worker/.venv/bin/{ruff,bandit,python -m pytest}`：全部通过（10/10 tests，0 Bandit issues）
 - `bash scripts/check-infra.sh` & `bash scripts/security-check.sh`：全部通过
-- `docker compose up -d --build --wait` 全栈实机测试：
-  - `pnpm test:e2e smoke.spec.ts`：PASS（1/1）
-  - `pnpm test:e2e integration-flows.spec.ts`：PASS（4/4，涵盖 `/api/v1/templates`、`/api/v1/chromes/:id/downloads`、`/api/v1/metrics` 与 `/templates` 页面）
+- 全栈 Docker 镜像重建并实机验证通过：
+  - `pnpm test:e2e tests/e2e/smoke.spec.ts`：PASS（1/1）
+  - `pnpm test:e2e tests/e2e/integration-flows.spec.ts`：PASS（4/4，含 `/retry` 与容器 `/data/downloads` 策略实测）
   - `pnpm test:security`：PASS（4/4）
 
 ## 未解决问题与风险假设

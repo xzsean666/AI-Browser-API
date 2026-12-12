@@ -90,5 +90,6 @@ async def execute_task(
     dependencies=[Depends(verify_internal_token)],
 )
 async def cancel_task(task_id: str) -> dict[str, str | bool]:
-    _CANCELLED_TASKS.add(task_id)
+    if task_id in _ACTIVE_TASKS:
+        _CANCELLED_TASKS.add(task_id)
     return {"taskId": task_id, "cancelled": True}

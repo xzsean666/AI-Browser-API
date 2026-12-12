@@ -75,6 +75,7 @@ export class VncProxyGateway implements OnApplicationBootstrap, OnModuleDestroy 
     }
 
     const upstream = this.connectUpstream(validTicket.containerName, validTicket.vncPort);
+    let connected = false;
 
     const forwardLines: string[] = [
       "GET /websockify HTTP/1.1",
@@ -90,7 +91,17 @@ export class VncProxyGateway implements OnApplicationBootstrap, OnModuleDestroy 
     }
     forwardLines.push("", "");
 
+    const connectTimer = setTimeout(() => {
+      if (!connected) {
+        if (!clientSocket.destroyed) {
+          this.rejectUpgrade(clientSocket, 504, "Gateway Timeout");
+        }
+        if (!upstream.destroyed) upstream.destroy();
+      }
+    }, 5_000);
+
     const cleanup = () => {
+      clearTimeout(connectTimer);
       if (!clientSocket.destroyed) clientSocket.destroy();
       if (!upstream.destroyed) upstream.destroy();
     };
@@ -98,13 +109,21 @@ export class VncProxyGateway implements OnApplicationBootstrap, OnModuleDestroy 
     upstream.on("error", cleanup);
     clientSocket.on("error", cleanup);
     upstream.on("close", () => {
+      clearTimeout(connectTimer);
       if (!clientSocket.destroyed) clientSocket.end();
     });
     clientSocket.on("close", () => {
+      clearTimeout(connectTimer);
       if (!upstream.destroyed) upstream.end();
     });
 
     upstream.on("connect", () => {
+      connected = true;
+      clearTimeout(connectTimer);
+      if (clientSocket.destroyed) {
+        upstream.destroy();
+        return;
+      }
       upstream.write(forwardLines.join("\r\n"));
       if (head.length > 0) {
         upstream.write(head);

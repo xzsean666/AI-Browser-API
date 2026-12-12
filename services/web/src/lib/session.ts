@@ -73,8 +73,12 @@ export function validateProxyPathSegments(segments: string[]): string | null {
     return null;
   }
 
+  const isChromeDownloadFile =
+    segments.length === 4 && segments[0] === "chromes" && segments[2] === "downloads";
+
   const normalized: string[] = [];
-  for (const rawSeg of segments) {
+  for (let i = 0; i < segments.length; i++) {
+    const rawSeg = segments[i]!;
     let decoded: string;
     try {
       decoded = decodeURIComponent(rawSeg);
@@ -86,17 +90,25 @@ export function validateProxyPathSegments(segments: string[]): string | null {
       !decoded ||
       decoded === "." ||
       decoded === ".." ||
+      decoded.startsWith(".") ||
       decoded.includes("..") ||
       decoded.includes("/") ||
       decoded.includes("\\") ||
       decoded.includes("\0") ||
       decoded.includes("://") ||
-      decoded.includes("@")
+      decoded.includes("@") ||
+      decoded.includes("?") ||
+      decoded.includes("#")
     ) {
       return null;
     }
 
-    if (!/^[a-zA-Z0-9._:-]+$/.test(decoded)) {
+    const isDownloadFilenameSeg = isChromeDownloadFile && i === 3;
+    const allowedPattern = isDownloadFilenameSeg
+      ? /^[\p{L}\p{N} ._:+(),[\]-]{1,255}$/u
+      : /^[a-zA-Z0-9._:-]+$/;
+
+    if (!allowedPattern.test(decoded)) {
       return null;
     }
     normalized.push(encodeURIComponent(decoded));

@@ -265,10 +265,11 @@ export class BrowserApiClient {
     });
   }
 
-  listTasks(params?: { status?: string; chromeId?: string }): Promise<TaskStatusDto[]> {
+  listTasks(params?: { status?: string; chromeId?: string; limit?: number }): Promise<TaskStatusDto[]> {
     const sp = new URLSearchParams();
     if (params?.status) sp.set("status", params.status);
     if (params?.chromeId) sp.set("chromeId", params.chromeId);
+    if (params?.limit !== undefined) sp.set("limit", String(params.limit));
     const qs = sp.toString();
     return this.request<TaskStatusDto[]>(`/api/backend/tasks${qs ? `?${qs}` : ""}`);
   }
@@ -309,6 +310,12 @@ export class BrowserApiClient {
     return this.request<TaskStatusDto>(`/api/backend/tasks/${encodeURIComponent(taskId)}/reject`, {
       method: "POST",
       body: JSON.stringify(body),
+    });
+  }
+
+  retryTask(taskId: string): Promise<TaskAcceptedResponse> {
+    return this.request<TaskAcceptedResponse>(`/api/backend/tasks/${encodeURIComponent(taskId)}/retry`, {
+      method: "POST",
     });
   }
 

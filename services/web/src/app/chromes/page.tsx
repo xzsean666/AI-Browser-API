@@ -171,7 +171,15 @@ export default function ChromesPage() {
                             className="btn danger sm"
                             disabled={busyId === c.id}
                             title="Removes container and keeps Profile directory intact"
-                            onClick={() => runAction(c.id, () => apiClient.deleteChrome(c.id, false))}
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  `Delete Chrome container "${c.name}" (${c.id})? Its Profile directory will be preserved.`,
+                                )
+                              ) {
+                                void runAction(c.id, () => apiClient.deleteChrome(c.id, false));
+                              }
+                            }}
                           >
                             Delete (Keep Profile)
                           </button>

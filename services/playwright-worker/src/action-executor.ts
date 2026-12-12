@@ -53,6 +53,34 @@ function isActionSensitive(action: ActionDSL, sensitivePolicy: string[]): boolea
   return sensitivePolicy.some((rule) => candidateText.includes(rule.toLowerCase()));
 }
 
+class TaskAbortedError extends Error {
+  constructor(message = "Task execution cancelled") {
+    super(message);
+    this.name = "TaskAbortedError";
+  }
+}
+
+async function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    throw new TaskAbortedError();
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new TaskAbortedError());
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (val) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 function classifyPlaywrightError(err: unknown): { code: ErrorCode; message: string } {
   const msg = err instanceof Error ? err.message : String(err);
   const lower = msg.toLowerCase();
@@ -149,133 +177,138 @@ export async function executeActionSequence(
     }
 
     try {
-      switch (action.type) {
-        case "goto": {
-          const resp = await page.goto(action.url, {
-            waitUntil: action.waitUntil ?? "load",
-            timeout: action.timeoutMs ?? 30_000,
-          });
-          lastHttpStatus = resp ? resp.status() : null;
-          break;
-        }
-        case "click": {
-          await page.click(action.selector, {
-            button: action.button,
-            clickCount: action.clickCount,
-            timeout: action.timeoutMs ?? 15_000,
-          });
-          break;
-        }
-        case "fill": {
-          if (action.clear) {
-            await page.fill(action.selector, "", { timeout: action.timeoutMs ?? 15_000 });
-          }
-          await page.fill(action.selector, action.value, {
-            timeout: action.timeoutMs ?? 15_000,
-          });
-          break;
-        }
-        case "select": {
-          await page.selectOption(action.selector, action.values, {
-            timeout: action.timeoutMs ?? 15_000,
-          });
-          break;
-        }
-        case "press": {
-          if (action.selector) {
-            await page.press(action.selector, action.key, {
-              timeout: action.timeoutMs ?? 15_000,
-            });
-          } else {
-            await page.keyboard.press(action.key);
-          }
-          break;
-        }
-        case "waitFor": {
-          if (action.selector) {
-            await page.waitForSelector(action.selector, {
-              state: action.state ?? "visible",
-              timeout: action.timeoutMs ?? 15_000,
-            });
-          }
-          if (action.durationMs !== undefined) {
-            await page.waitForTimeout(action.durationMs);
-          }
-          break;
-        }
-        case "scroll": {
-          if (action.selector) {
-            await page.locator(action.selector).scrollIntoViewIfNeeded();
-          } else {
-            const amount = action.amount ?? 500;
-            const dx =
-              action.x ?? (action.direction === "right" ? amount : action.direction === "left" ? -amount : 0);
-            const dy =
-              action.y ?? (action.direction === "down" ? amount : action.direction === "up" ? -amount : 0);
-            await page.evaluate(
-              ({ sx, sy }) => {
-                (globalThis as unknown as { scrollBy(x: number, y: number): void }).scrollBy(sx, sy);
-              },
-              { sx: dx, sy: dy },
-            );
-          }
-          break;
-        }
-        case "extract": {
-          const outKey = action.key ?? `extract_${step}`;
-          if (action.selector) {
-            if (action.multiple) {
-              extractedData[outKey] = await page.locator(action.selector).allTextContents();
-            } else if (action.attribute) {
-              extractedData[outKey] = await page.getAttribute(action.selector, action.attribute);
-            } else {
-              extractedData[outKey] = await page.textContent(action.selector);
+      await raceWithAbort(
+        (async () => {
+          switch (action.type) {
+            case "goto": {
+              const resp = await page.goto(action.url, {
+                waitUntil: action.waitUntil ?? "load",
+                timeout: action.timeoutMs ?? 30_000,
+              });
+              lastHttpStatus = resp ? resp.status() : null;
+              break;
             }
-          } else {
-            extractedData[outKey] = await page.evaluate(() => {
-              const doc = (globalThis as unknown as { document?: { body?: { innerText?: string } } }).document;
-              return doc?.body?.innerText ?? "";
-            });
+            case "click": {
+              await page.click(action.selector, {
+                button: action.button,
+                clickCount: action.clickCount,
+                timeout: action.timeoutMs ?? 15_000,
+              });
+              break;
+            }
+            case "fill": {
+              if (action.clear) {
+                await page.fill(action.selector, "", { timeout: action.timeoutMs ?? 15_000 });
+              }
+              await page.fill(action.selector, action.value, {
+                timeout: action.timeoutMs ?? 15_000,
+              });
+              break;
+            }
+            case "select": {
+              await page.selectOption(action.selector, action.values, {
+                timeout: action.timeoutMs ?? 15_000,
+              });
+              break;
+            }
+            case "press": {
+              if (action.selector) {
+                await page.press(action.selector, action.key, {
+                  timeout: action.timeoutMs ?? 15_000,
+                });
+              } else {
+                await page.keyboard.press(action.key);
+              }
+              break;
+            }
+            case "waitFor": {
+              if (action.selector) {
+                await page.waitForSelector(action.selector, {
+                  state: action.state ?? "visible",
+                  timeout: action.timeoutMs ?? 15_000,
+                });
+              }
+              if (action.durationMs !== undefined) {
+                await page.waitForTimeout(action.durationMs);
+              }
+              break;
+            }
+            case "scroll": {
+              if (action.selector) {
+                await page.locator(action.selector).scrollIntoViewIfNeeded();
+              } else {
+                const amount = action.amount ?? 500;
+                const dx =
+                  action.x ?? (action.direction === "right" ? amount : action.direction === "left" ? -amount : 0);
+                const dy =
+                  action.y ?? (action.direction === "down" ? amount : action.direction === "up" ? -amount : 0);
+                await page.evaluate(
+                  ({ sx, sy }) => {
+                    (globalThis as unknown as { scrollBy(x: number, y: number): void }).scrollBy(sx, sy);
+                  },
+                  { sx: dx, sy: dy },
+                );
+              }
+              break;
+            }
+            case "extract": {
+              const outKey = action.key ?? `extract_${step}`;
+              if (action.selector) {
+                if (action.multiple) {
+                  extractedData[outKey] = await page.locator(action.selector).allTextContents();
+                } else if (action.attribute) {
+                  extractedData[outKey] = await page.getAttribute(action.selector, action.attribute);
+                } else {
+                  extractedData[outKey] = await page.textContent(action.selector);
+                }
+              } else {
+                extractedData[outKey] = await page.evaluate(() => {
+                  const doc = (globalThis as unknown as { document?: { body?: { innerText?: string } } }).document;
+                  return doc?.body?.innerText ?? "";
+                });
+              }
+              break;
+            }
+            case "snapshot": {
+              const textContent = await page.evaluate(() => {
+                const doc = (globalThis as unknown as { document?: { body?: { innerText?: string } } }).document;
+                return doc?.body?.innerText ?? "";
+              });
+              lastTextSnippet = textContent.slice(0, 4000);
+              const payload: Record<string, unknown> = {
+                url: page.url(),
+                title: await page.title().catch(() => ""),
+              };
+              if (action.includeText !== false) {
+                payload.text = textContent;
+              }
+              if (action.includeHtml) {
+                payload.html = await page.content();
+              }
+              artifacts.push({
+                type: "snapshot",
+                mimeType: "application/json",
+                filename: action.filename ?? `snapshot-${step}.json`,
+                contentBase64: Buffer.from(JSON.stringify(payload, null, 2), "utf8").toString("base64"),
+              });
+              break;
+            }
+            case "screenshot": {
+              const buf = action.selector
+                ? await page.locator(action.selector).screenshot({ type: "png" })
+                : await page.screenshot({ fullPage: action.fullPage ?? false, type: "png" });
+              artifacts.push({
+                type: "screenshot",
+                mimeType: "image/png",
+                filename: action.filename ?? `screenshot-${step}.png`,
+                contentBase64: buf.toString("base64"),
+              });
+              break;
+            }
           }
-          break;
-        }
-        case "snapshot": {
-          const textContent = await page.evaluate(() => {
-            const doc = (globalThis as unknown as { document?: { body?: { innerText?: string } } }).document;
-            return doc?.body?.innerText ?? "";
-          });
-          lastTextSnippet = textContent.slice(0, 4000);
-          const payload: Record<string, unknown> = {
-            url: page.url(),
-            title: await page.title().catch(() => ""),
-          };
-          if (action.includeText !== false) {
-            payload.text = textContent;
-          }
-          if (action.includeHtml) {
-            payload.html = await page.content();
-          }
-          artifacts.push({
-            type: "snapshot",
-            mimeType: "application/json",
-            filename: action.filename ?? `snapshot-${step}.json`,
-            contentBase64: Buffer.from(JSON.stringify(payload, null, 2), "utf8").toString("base64"),
-          });
-          break;
-        }
-        case "screenshot": {
-          const buf = action.selector
-            ? await page.locator(action.selector).screenshot({ type: "png" })
-            : await page.screenshot({ fullPage: action.fullPage ?? false, type: "png" });
-          artifacts.push({
-            type: "screenshot",
-            mimeType: "image/png",
-            filename: action.filename ?? `screenshot-${step}.png`,
-            contentBase64: buf.toString("base64"),
-          });
-          break;
-        }
-      }
+        })(),
+        signal,
+      );
 
       executionLog.push({
         step,
@@ -285,6 +318,30 @@ export async function executeActionSequence(
         durationMs: Date.now() - started,
       });
     } catch (err) {
+      if (err instanceof TaskAbortedError || signal?.aborted) {
+        executionLog.push({
+          step,
+          timestamp: new Date().toISOString(),
+          action: action.type,
+          status: "skipped",
+          detail: "Task cancelled during step",
+          durationMs: Date.now() - started,
+        });
+        return {
+          taskId,
+          executionStatus: "cancelled",
+          errorCode: "TASK_CANCELLED",
+          errorMessage: "Task execution cancelled",
+          targetId,
+          finalUrl: page.url(),
+          pageTitle: await page.title().catch(() => null),
+          httpStatus: lastHttpStatus,
+          pageTextSnippet: lastTextSnippet,
+          data: Object.keys(extractedData).length > 0 ? extractedData : null,
+          artifacts,
+          executionLog,
+        };
+      }
       const classified = classifyPlaywrightError(err);
       executionLog.push({
         step,

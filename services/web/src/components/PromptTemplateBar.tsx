@@ -2,7 +2,9 @@
 
 import {
   extractTemplateVariables,
+  renderActionTemplates,
   renderPromptTemplate,
+  type ActionDSL,
   type EngineMode,
   type PromptTemplateDto,
   type VerificationMode,
@@ -82,15 +84,32 @@ export function PromptTemplateBar({
       });
       setFeedback(`Applied "${selected.name}"`);
     } catch {
-      // Fallback to local text substitution if actions template has unresolved placeholder
+      // Fallback to structured local substitution if actions template has unresolved placeholders
+      let fallbackActionsJson: string | undefined;
+      if (selected.actionsJson) {
+        try {
+          const parsed = JSON.parse(selected.actionsJson) as ActionDSL[];
+          if (Array.isArray(parsed)) {
+            fallbackActionsJson = JSON.stringify(
+              renderActionTemplates(parsed, varValues, selected.defaultVariables),
+              null,
+              2,
+            );
+          }
+        } catch {
+          fallbackActionsJson = renderPromptTemplate(
+            selected.actionsJson,
+            varValues,
+            selected.defaultVariables,
+          );
+        }
+      }
       onApply({
         mode: selected.mode,
         instruction: selected.instruction
           ? renderPromptTemplate(selected.instruction, varValues, selected.defaultVariables)
           : undefined,
-        actionsJson: selected.actionsJson
-          ? renderPromptTemplate(selected.actionsJson, varValues, selected.defaultVariables)
-          : undefined,
+        actionsJson: fallbackActionsJson,
         sensitiveActions: selected.sensitiveActions,
         verificationMode: selected.verificationMode,
       });

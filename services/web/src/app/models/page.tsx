@@ -48,8 +48,9 @@ export default function ModelsPage() {
   function handleProviderChange(nextProvider: ModelProvider) {
     const prevPreset = getProviderPreset(provider);
     const nextPreset = getProviderPreset(nextProvider);
+    const trimmed = baseUrl.trim();
     setProvider(nextProvider);
-    if (!baseUrl.trim() || baseUrl.trim() === prevPreset.defaultBaseUrl) {
+    if (!trimmed || trimmed === prevPreset.defaultBaseUrl) {
       setBaseUrl(nextPreset.defaultBaseUrl);
     }
   }
@@ -139,7 +140,11 @@ export default function ModelsPage() {
     setTestingId(id);
     try {
       const res = await apiClient.testModel(id);
-      setMessage(`Connectivity Test ${res.ok ? "PASSED" : "FAILED"} (${res.latencyMs}ms): ${res.message}`);
+      if (res.ok) {
+        setMessage(`Connectivity Test PASSED (${res.latencyMs}ms): ${res.message}`);
+      } else {
+        setError(`Connectivity Test FAILED (${res.latencyMs}ms): ${res.message}`);
+      }
       await load();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Connectivity test failed");
@@ -419,7 +424,11 @@ export default function ModelsPage() {
                           <button
                             type="button"
                             className="btn danger sm"
-                            onClick={() => void apiClient.deleteModel(m.id).then(load)}
+                            onClick={() => {
+                              if (window.confirm(`Delete AI Key / Model group "${m.name}" (${m.id})?`)) {
+                                void apiClient.deleteModel(m.id).then(load);
+                              }
+                            }}
                           >
                             Delete
                           </button>

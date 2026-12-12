@@ -251,9 +251,11 @@ export class ChromesService {
     }
 
     const bmState = await this.browserManager.stopChrome(id);
+    const nextControlMode = rec.value.controlMode === "ai_busy" ? "idle" : rec.value.controlMode;
     const updated: ChromeRecordValue = {
       ...rec.value,
       status: bmState.status,
+      controlMode: nextControlMode,
       updatedAt: new Date().toISOString(),
     };
     await this.kvdb.chromes.set(id, updated, {
@@ -276,9 +278,11 @@ export class ChromesService {
     }
 
     const bmState = await this.browserManager.restartChrome(id);
+    const nextControlMode = rec.value.controlMode === "ai_busy" ? "idle" : rec.value.controlMode;
     const updated: ChromeRecordValue = {
       ...rec.value,
       status: bmState.status,
+      controlMode: nextControlMode,
       updatedAt: new Date().toISOString(),
     };
     await this.kvdb.chromes.set(id, updated, {

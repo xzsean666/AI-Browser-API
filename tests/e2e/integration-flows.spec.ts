@@ -302,6 +302,19 @@ describe("E2E Integration Flows (TASK-028)", () => {
       (r) => Boolean(r.ready),
     );
 
+    // 1b. Retry endpoint clones existing task into a fresh 202 queued task
+    const retryRes = await apiRequest<{ taskId: string; status: string }>(
+      `/api/v1/tasks/${r1.data.taskId}/retry`,
+      { method: "POST" },
+    );
+    expect(retryRes.status).toBe(202);
+    expect(retryRes.data.taskId).not.toBe(r1.data.taskId);
+    const retryDone = await pollTaskUntil<{ status: string; ready: boolean }>(
+      retryRes.data.taskId,
+      (r) => Boolean(r.ready),
+    );
+    expect(retryDone.status).toBe("success");
+
     // 2. Human takeover lock blocks queued tasks until released
     const takeoverRes = await apiRequest<{ controlMode: string }>(
       `/api/v1/chromes/${chromeId}/takeover`,
@@ -495,10 +508,20 @@ describe("E2E Integration Flows (TASK-028)", () => {
 
     await apiRequest(`/api/v1/templates/${createdTpl.data.id}`, { method: "DELETE" });
 
-    // Verify Chrome Downloads endpoint & Metrics endpoint
+    // Verify Chrome Downloads endpoint, container download policy & Metrics endpoint
     const dlList = await apiRequest<unknown[]>(`/api/v1/chromes/${chromeId}/downloads`);
     expect(dlList.status).toBe(200);
     expect(Array.isArray(dlList.data)).toBe(true);
+
+    const { stdout: dlPolicyOut } = await execFileAsync("docker", [
+      "exec",
+      chromeContainerName,
+      "sh",
+      "-c",
+      "cat /etc/chromium/policies/managed/ai-browser.json && readlink /home/chrome/Downloads",
+    ]);
+    expect(dlPolicyOut).toContain('"/data/downloads"');
+    expect(dlPolicyOut).toContain("/data/downloads");
 
     const metricsRes = await fetch(`${API_BASE}/api/v1/metrics`, {
       headers: { Authorization: `Bearer ${API_TOKEN}` },

@@ -32,6 +32,14 @@ describe("ChromesService", () => {
           chromeId: "chr_1",
           preservedProfileId: "p1",
         }),
+        stopChrome: vi.fn().mockImplementation(async (id: string) => ({
+          chromeId: id,
+          status: "stopped",
+        })),
+        restartChrome: vi.fn().mockImplementation(async (id: string) => ({
+          chromeId: id,
+          status: "running",
+        })),
         listDownloads: vi.fn().mockResolvedValue([
           {
             filename: "orders.csv",
@@ -120,6 +128,19 @@ describe("ChromesService", () => {
         deleted: true,
         filename: "orders.csv",
       });
+
+      // stopChrome and restartChrome reset ai_busy to idle while preserving human_takeover
+      await chromes.setControlMode("chr_3", "ai_busy");
+      const stoppedChr = await chromes.stopChrome("chr_3");
+      expect(stoppedChr.controlMode).toBe("idle");
+
+      await chromes.setControlMode("chr_3", "ai_busy");
+      const restartedChr = await chromes.restartChrome("chr_3");
+      expect(restartedChr.controlMode).toBe("idle");
+
+      await chromes.takeoverChrome("chr_3");
+      const stoppedTakeover = await chromes.stopChrome("chr_3");
+      expect(stoppedTakeover.controlMode).toBe("human_takeover");
     } finally {
       await kvdb.onModuleDestroy();
     }

@@ -44,8 +44,14 @@ export class TasksController {
   listTasks(
     @Query("status") status?: string,
     @Query("chromeId") chromeId?: string,
+    @Query("limit") limit?: string,
   ): Promise<TaskStatusDto[]> {
-    return this.tasksService.listTasks({ status, chromeId });
+    const parsedLimit = limit !== undefined && limit.trim() !== "" ? Number(limit) : undefined;
+    return this.tasksService.listTasks({
+      status,
+      chromeId,
+      limit: parsedLimit,
+    });
   }
 
   @Get("stats")
@@ -95,6 +101,12 @@ export class TasksController {
     @Body(new ZodValidationPipe(TaskDecisionRequestSchema)) body: TaskDecisionRequest,
   ): Promise<TaskStatusDto> {
     return this.tasksService.rejectTask(id, body);
+  }
+
+  @Post(":id/retry")
+  @HttpCode(HttpStatus.ACCEPTED)
+  retryTask(@Param("id") id: string): Promise<TaskAcceptedResponse> {
+    return this.tasksService.retryTask(id);
   }
 }
 

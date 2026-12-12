@@ -225,7 +225,7 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
             freshTask,
             createdAtMs,
             "timeout",
-            "CHROME_UNAVAILABLE",
+            "TASK_TIMEOUT",
             "Task timed out during worker recovery",
           );
         } else {
@@ -363,16 +363,25 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
       let decryptedModel: EngineExecuteRequest["model"] = null;
       if (freshTask.modelId) {
         const modelRec = await this.modelsService.getRawModelRecord(freshTask.modelId);
-        if (modelRec) {
-          decryptedModel = {
-            id: modelRec.id,
-            provider: modelRec.provider,
-            modelName: freshTask.modelName || modelRec.modelName,
-            baseUrl: modelRec.baseUrl,
-            apiKey: this.modelsService.decryptApiKey(modelRec),
-            timeoutMs: modelRec.timeoutMs,
-          };
+        if (!modelRec) {
+          await this.restoreControlModeIfNotTakeover(task.chromeId, "idle");
+          await this.finishWithError(
+            runningTask,
+            createdAtMs,
+            "failed",
+            "MODEL_ERROR",
+            `Configured AI Key / Model '${freshTask.modelId}' no longer exists`,
+          );
+          return;
         }
+        decryptedModel = {
+          id: modelRec.id,
+          provider: modelRec.provider,
+          modelName: freshTask.modelName || modelRec.modelName,
+          baseUrl: modelRec.baseUrl,
+          apiKey: this.modelsService.decryptApiKey(modelRec),
+          timeoutMs: modelRec.timeoutMs,
+        };
       }
 
       const startFromStep =
@@ -624,7 +633,7 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
     task: TaskRecordValue,
     createdAtMs: number,
     status: TaskStatus,
-    code: "CHROME_UNAVAILABLE" | "ENGINE_ERROR" | "UNKNOWN_ERROR",
+    code: "CHROME_UNAVAILABLE" | "ENGINE_ERROR" | "MODEL_ERROR" | "TASK_TIMEOUT" | "UNKNOWN_ERROR",
     message: string,
   ): Promise<void> {
     const now = new Date().toISOString();

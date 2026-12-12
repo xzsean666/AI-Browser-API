@@ -217,12 +217,13 @@ curl -s -X POST http://localhost:3001/api/v1/tasks \
 ### 5.3 任务查询、实时流、暂停恢复与审批接口
 | 方法与路径 | 说明 |
 |---|---|
-| `GET /api/v1/tasks` | 列出任务摘要（按 `createdAtMs` 降序，上限 100 条；支持查询参数 `?status=...&chromeId=...`） |
+| `GET /api/v1/tasks` | 列出任务摘要（按 `createdAtMs` 降序，默认 100 条；支持查询参数 `?status=...&chromeId=...&limit=1..200`） |
 | `GET /api/v1/tasks/stats` | 返回队列统计：`{ waiting, active, delayed, completed, failed, pausedOrHuman }` |
 | `GET /api/v1/tasks/:id` | O(1) 轻量状态查询（含 `status`、`progress`、`currentStep`、`humanReason`） |
 | `GET /api/v1/tasks/:id/result` | 获取统一结果格式（未进入终态时 `ready: false`；完成后含 `success`、`summary`、`data`、`verification`、`screenshot`、`artifacts`、`executionLog`） |
 | `GET /api/v1/tasks/:id/events` | SSE 事件流（`text/event-stream`），推送 `status`、`update`、`result` 与每 15s `heartbeat` 保活事件 |
 | `POST /api/v1/tasks/:id/cancel` | 取消尚未结束的任务；若运行中同步向引擎发送 `/v1/tasks/:taskId/cancel` |
+| `POST /api/v1/tasks/:id/retry` | 基于既有任务配置克隆并重新入队新任务，立即返回 `202 Accepted`（不复用原 `idempotencyKey`） |
 | `POST /api/v1/tasks/:id/resume` | 人工在 noVNC 完成登录/验证码/MFA 后恢复等待态任务（支持 `waiting_login` / `waiting_verification` / `waiting_human`，Body: `{ note? }`） |
 | `POST /api/v1/tasks/:id/approve` | 批准处于 `waiting_human` 状态的敏感动作任务（记录审计日志，清除对应步 `sensitive` 标记或设置 `resumeHint.approved=true` 并重新入队，Body: `{ note? }`） |
 | `POST /api/v1/tasks/:id/reject` | 拒绝处于 `waiting_*` 状态的任务，写入终态 `failed`（`error.code = "HUMAN_REJECTED"`）并释放 Chrome 控制权为 `idle`（Body: `{ note? }`） |

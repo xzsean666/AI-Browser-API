@@ -7,6 +7,7 @@ import logging
 import re
 import shutil
 import tempfile
+import time
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -385,10 +386,16 @@ class AgentRunner:
                 browser._agent_tab = request.targetId
 
             timeout_s = max(1.0, float(request.limits.timeoutMs) / 1000.0)
+            started_mono = time.monotonic()
             extend_sys_msg = _build_extend_system_message(request)
 
             async def _run_agent(use_vision_override: bool | None = None) -> Any:
                 nonlocal agent, run_task, cancel_watcher
+                run_timeout = (
+                    timeout_s
+                    if use_vision_override is None
+                    else max(5.0, timeout_s - (time.monotonic() - started_mono))
+                )
                 factory_kwargs: dict[str, Any] = {
                     "task": request.instruction,
                     "llm": llm,
@@ -401,7 +408,7 @@ class AgentRunner:
                     factory_kwargs["use_vision"] = use_vision_override
                 agent = self._agent_factory(**factory_kwargs)
                 run_task = asyncio.create_task(
-                    agent.run(max_steps=request.limits.maxSteps, timeout=timeout_s)
+                    agent.run(max_steps=request.limits.maxSteps, timeout=run_timeout)
                 )
 
                 async def _watch_cancel() -> None:

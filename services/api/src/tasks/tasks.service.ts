@@ -4,6 +4,7 @@ import {
   TaskAcceptedResponseSchema,
   TaskQueueStatsSchema,
   TaskStatusDtoSchema,
+  TaskStatusSchema,
   TerminalTaskStatuses,
   UnifiedTaskResultSchema,
   WaitingTaskStatuses,
@@ -260,15 +261,53 @@ export class TasksService {
 
   async listTasks(filters: { status?: string; chromeId?: string; limit?: number } = {}): Promise<TaskStatusDto[]> {
     const where: Record<string, unknown> = {};
-    if (filters.status) where.status = filters.status;
+    if (filters.status) {
+      where.status = TaskStatusSchema.parse(filters.status);
+    }
     if (filters.chromeId) where.chromeId = filters.chromeId;
+
+    const rawLimit = filters.limit ?? 100;
+    const boundedLimit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, Math.trunc(rawLimit))) : 100;
 
     const records = await this.kvdb.tasks.findRecords({
       ...(Object.keys(where).length > 0 ? { where } : {}),
       sort: [{ path: "createdAtMs", direction: "desc" }],
-      limit: filters.limit ?? 100,
+      limit: boundedLimit,
     });
     return records.map((r) => this.toStatusDto(r.value));
+  }
+
+  /** Clones an existing task's configuration into a new queued task (202 Accepted). */
+  async retryTask(taskId: string): Promise<TaskAcceptedResponse> {
+    const rec = await this.kvdb.tasks.get(taskId);
+    if (!rec) {
+      throw new AppHttpException(404, "ELEMENT_NOT_FOUND", `Task '${taskId}' not found`);
+    }
+
+    const input: CreateTaskInput = {
+      chromeId: rec.chromeId,
+      ...(rec.tabId ? { tabId: rec.tabId } : {}),
+      tabStrategy: rec.tabId ? "target" : rec.tabStrategy,
+      mode: rec.mode,
+      ...(rec.mode === "natural" && rec.instruction ? { instruction: rec.instruction } : {}),
+      ...(rec.mode === "actions" && rec.actions ? { actions: rec.actions } : {}),
+      ...(rec.modelId ? { modelId: rec.modelId } : {}),
+      ...(rec.modelName ? { modelName: rec.modelName } : {}),
+      ...(rec.engineId ? { engine: rec.engineId } : {}),
+      verificationMode: rec.verificationMode,
+      ...(rec.extractionSchema ? { extractionSchema: rec.extractionSchema } : {}),
+      ...(rec.sensitiveActions.length > 0 ? { sensitiveActions: rec.sensitiveActions } : {}),
+      timeoutMs: rec.timeoutMs,
+      maxSteps: rec.maxSteps,
+      priority: rec.priority,
+      delayMs: 0,
+      strictVerification: Boolean(rec.strictVerification),
+      ...(rec.webhookUrl ? { webhookUrl: rec.webhookUrl } : {}),
+    };
+
+    const accepted = await this.createTask(input);
+    await this.writeAudit("admin", "task.retry", accepted.taskId, { sourceTaskId: taskId });
+    return accepted;
   }
 
   async getQueueStats(): Promise<TaskQueueStats> {

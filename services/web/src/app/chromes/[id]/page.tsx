@@ -13,7 +13,8 @@ import type {
 } from "@ai-browser/contracts";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { HumanInterventionCard } from "@/components/HumanInterventionCard";
 import { ChromeIcon, RefreshIcon, SparkIcon } from "@/components/Icons";
 import { PromptTemplateBar } from "@/components/PromptTemplateBar";
 import {
@@ -28,7 +29,6 @@ import {
   describeControlMode,
   describeTaskStatus,
   formatBytes,
-  getHumanInterventionActions,
   resolveAutoModelSummary,
   toBffArtifactUrl,
 } from "@/lib/ui-helpers";
@@ -70,6 +70,7 @@ export default function ChromeDetailPage() {
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [activeResult, setActiveResult] = useState<UnifiedTaskResult | null>(null);
   const [taskActionBusy, setTaskActionBusy] = useState(false);
+  const hasAutoSelectedTaskRef = useRef(false);
 
   const load = useCallback(async () => {
     try {
@@ -87,7 +88,8 @@ export default function ChromeDetailPage() {
       setEngines(engineList);
       setRecentTasks(taskList.slice(0, 10));
       setDownloads(dlList);
-      if (!activeTaskId && taskList.length > 0) {
+      if (!hasAutoSelectedTaskRef.current && taskList.length > 0) {
+        hasAutoSelectedTaskRef.current = true;
         setActiveTaskId(taskList[0]!.taskId);
       }
       if (c.status === "running") {
@@ -99,7 +101,7 @@ export default function ChromeDetailPage() {
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Failed to load Chrome workspace");
     }
-  }, [chromeId, activeTaskId]);
+  }, [chromeId]);
 
   useEffect(() => {
     void load();
@@ -214,6 +216,7 @@ export default function ChromeDetailPage() {
       const accepted = await apiClient.createTask(payload);
 
       setActiveTaskId(accepted.taskId);
+      hasAutoSelectedTaskRef.current = true;
       setActiveResult(null);
       if (mode === "natural") {
         setInstruction("");
@@ -229,6 +232,22 @@ export default function ChromeDetailPage() {
       );
     } finally {
       setSubmittingTask(false);
+    }
+  }
+
+  async function handleRetryActiveTask(sourceTaskId: string) {
+    setTaskActionBusy(true);
+    setError(null);
+    try {
+      const accepted = await apiClient.retryTask(sourceTaskId);
+      setActiveTaskId(accepted.taskId);
+      hasAutoSelectedTaskRef.current = true;
+      setActiveResult(null);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Failed to retry task");
+    } finally {
+      setTaskActionBusy(false);
     }
   }
 
@@ -252,7 +271,6 @@ export default function ChromeDetailPage() {
   const boundProfile = chrome ? profiles.find((p) => p.id === chrome.profileId) : undefined;
   const autoModelSummary = resolveAutoModelSummary(chromeId, chrome ? [chrome] : [], profiles, models);
   const matchingEngines = engines.filter((eng) => eng.modes.includes(mode));
-  const humanUi = activeResult ? getHumanInterventionActions(activeResult.status) : null;
   const screenshotUrl = toBffArtifactUrl(activeResult?.screenshot ?? null);
   const activeTaskBadge = activeResult ? describeTaskStatus(activeResult.status) : null;
 
@@ -539,7 +557,16 @@ export default function ChromeDetailPage() {
                   </span>
                 </div>
                 <div className="row">
-                  {!activeResult.ready && (
+                  {activeResult.ready ? (
+                    <button
+                      type="button"
+                      className="btn secondary sm"
+                      disabled={taskActionBusy || chrome?.status !== "running"}
+                      onClick={() => void handleRetryActiveTask(activeResult.taskId)}
+                    >
+                      Retry
+                    </button>
+                  ) : (
                     <button
                       type="button"
                       className="btn danger sm"
@@ -557,57 +584,20 @@ export default function ChromeDetailPage() {
                 <code>{activeResult.model ?? "none"}</code>
               </div>
 
-              {humanUi?.showResume && (
-                <div className="card card-alert-warn" style={{ marginBottom: 12, padding: 14 }}>
-                  <div style={{ marginBottom: 10 }}>
-                    <strong>Waiting for Manual Action</strong> — complete login/CAPTCHA in the remote desktop on the left, then click Resume.
-                  </div>
-                  <div className="row">
-                    <button
-                      type="button"
-                      className="btn sm"
-                      disabled={taskActionBusy}
-                      onClick={() => void handleTaskIntervention(() => apiClient.resumeTask(activeResult.taskId))}
-                    >
-                      Resume AI
-                    </button>
-                    <button
-                      type="button"
-                      className="btn danger sm"
-                      disabled={taskActionBusy}
-                      onClick={() => void handleTaskIntervention(() => apiClient.rejectTask(activeResult.taskId))}
-                    >
-                      Abort
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {humanUi?.showApproveReject && (
-                <div className="card card-alert-warn" style={{ marginBottom: 12, padding: 14 }}>
-                  <div style={{ marginBottom: 10 }}>
-                    <strong>Sensitive Action Approval Required</strong>
-                  </div>
-                  <div className="row">
-                    <button
-                      type="button"
-                      className="btn sm"
-                      disabled={taskActionBusy}
-                      onClick={() => void handleTaskIntervention(() => apiClient.approveTask(activeResult.taskId))}
-                    >
-                      Approve
-                    </button>
-                    <button
-                      type="button"
-                      className="btn danger sm"
-                      disabled={taskActionBusy}
-                      onClick={() => void handleTaskIntervention(() => apiClient.rejectTask(activeResult.taskId))}
-                    >
-                      Reject
-                    </button>
-                  </div>
-                </div>
-              )}
+              <HumanInterventionCard
+                status={activeResult.status}
+                chromeId={activeResult.chromeId}
+                busy={taskActionBusy}
+                onResume={(note) =>
+                  handleTaskIntervention(() => apiClient.resumeTask(activeResult.taskId, note ? { note } : {}))
+                }
+                onApprove={(note) =>
+                  handleTaskIntervention(() => apiClient.approveTask(activeResult.taskId, note ? { note } : {}))
+                }
+                onReject={(note) =>
+                  handleTaskIntervention(() => apiClient.rejectTask(activeResult.taskId, note ? { note } : {}))
+                }
+              />
 
               {activeResult.error && (
                 <p style={{ color: "var(--err-text)", fontSize: 13 }}>
@@ -749,15 +739,16 @@ export default function ChromeDetailPage() {
                         <button
                           type="button"
                           className="btn danger sm"
-                          onClick={() =>
+                          onClick={() => {
+                            if (!window.confirm(`Delete downloaded file "${f.filename}"?`)) return;
                             void apiClient
                               .deleteChromeDownload(chromeId, f.filename)
                               .then(() => apiClient.listChromeDownloads(chromeId))
                               .then(setDownloads)
                               .catch((err) =>
                                 setError(err instanceof ApiClientError ? err.message : "Failed to delete file"),
-                              )
-                          }
+                              );
+                          }}
                         >
                           Delete
                         </button>

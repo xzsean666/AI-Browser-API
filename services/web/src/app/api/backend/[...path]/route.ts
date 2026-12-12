@@ -73,6 +73,16 @@ async function proxyRequest(req: NextRequest, context: RouteContext): Promise<Re
   if (upstreamContentType) {
     responseHeaders.set("Content-Type", upstreamContentType);
   }
+  for (const passthroughHeader of [
+    "content-disposition",
+    "content-length",
+    "x-content-type-options",
+  ]) {
+    const val = upstream.headers.get(passthroughHeader);
+    if (val) {
+      responseHeaders.set(passthroughHeader, val);
+    }
+  }
   const cacheControl = upstream.headers.get("cache-control");
   if (cacheControl) {
     responseHeaders.set("Cache-Control", cacheControl);
