@@ -1,0 +1,24 @@
+{
+  "name": "@ai-browser/browser-manager",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Dockerode + Fastify Chrome container & Named Volume lifecycle manager",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "start": "node dist/server.js",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ai-browser/contracts": "workspace:*",
+    "dockerode": "^4.0.2",
+    "fastify": "^5.2.1",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/dockerode": "^3.3.34",
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.8"
+  }
+}

@@ -1,0 +1,32 @@
+# Static Engine Registry Seed (Single Source of Truth in runtime is kvdb;
+# startup sync updates endpoint URLs/capabilities without overriding admin defaults)
+engines:
+  - id: playwright
+    name: Playwright Structured Worker
+    url: http://playwright-worker:3003
+    modes:
+      - actions
+    defaultForModes:
+      - actions
+    maxConcurrency: 4
+    enabled: true
+
+  - id: browser-use
+    name: Browser Use Natural Language Worker
+    url: http://browser-use-worker:8000
+    modes:
+      - natural
+    defaultForModes:
+      - natural
+    maxConcurrency: 2
+    enabled: true
+
+  # Optional future engine example (Skyvern Adapter):
+  # - id: skyvern
+  #   name: Skyvern AI Worker
+  #   url: http://skyvern-worker:8010
+  #   modes:
+  #     - natural
+  #   defaultForModes: []
+  #   maxConcurrency: 2
+  #   enabled: false

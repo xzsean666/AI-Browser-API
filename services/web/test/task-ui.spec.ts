@@ -1,0 +1,135 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildUpdateModelPayload,
+  classifyModelEndpoint,
+  getHumanInterventionActions,
+  getProviderPreset,
+  resolveAutoModelSummary,
+  toBffArtifactUrl,
+} from "../src/lib/ui-helpers";
+import { buildCreateTaskPayload } from "../src/components/TaskSubmitForm";
+
+describe("Task & Model UI Helpers", () => {
+  it("builds valid natural and actions CreateTask payloads", () => {
+    const nat = buildCreateTaskPayload({
+      chromeId: "chr_1",
+      mode: "natural",
+      instruction: "Read latest 5 orders",
+      actionsJson: "[]",
+      modelId: "mod_1",
+      engineId: "",
+      priority: 10,
+      idempotencyKey: "req-1",
+    });
+    expect(nat.mode).toBe("natural");
+    expect(nat.instruction).toBe("Read latest 5 orders");
+
+    const act = buildCreateTaskPayload({
+      chromeId: "chr_1",
+      mode: "actions",
+      instruction: "",
+      actionsJson: JSON.stringify([{ type: "goto", url: "https://example.com" }]),
+      modelId: "",
+      engineId: "playwright",
+      priority: 5,
+      idempotencyKey: "",
+      strictVerification: true,
+      sensitiveActionsText: "pay, submit",
+      verificationMode: "hybrid",
+    });
+    expect(act.mode).toBe("actions");
+    expect(act.actions).toHaveLength(1);
+    expect(act.strictVerification).toBe(true);
+    expect(act.sensitiveActions).toEqual(["pay", "submit"]);
+    expect(act.verificationMode).toBe("hybrid");
+  });
+
+  it("exposes Resume for waiting_login/verification, Approve/Reject for waiting_human, and preserves model secrets", () => {
+    expect(getHumanInterventionActions("waiting_login")).toEqual({
+      showResume: true,
+      showApproveReject: false,
+    });
+    expect(getHumanInterventionActions("waiting_verification")).toEqual({
+      showResume: true,
+      showApproveReject: false,
+    });
+    expect(getHumanInterventionActions("waiting_human")).toEqual({
+      showResume: false,
+      showApproveReject: true,
+    });
+
+    expect(toBffArtifactUrl("/api/v1/artifacts/art_123")).toBe("/api/backend/artifacts/art_123");
+
+    const updateNoKey = buildUpdateModelPayload({
+      name: "DeepSeek",
+      provider: "deepseek",
+      modelName: "deepseek-chat",
+      baseUrl: "",
+      apiKey: "   ",
+    });
+    expect("apiKey" in updateNoKey).toBe(false);
+
+    expect(getProviderPreset("nvidia").defaultBaseUrl).toBe("https://integrate.api.nvidia.com/v1");
+    expect(classifyModelEndpoint({ provider: "nvidia", baseUrl: "https://integrate.api.nvidia.com/v1" })).toBe("official");
+    expect(classifyModelEndpoint({ provider: "openai_compatible", baseUrl: "https://custom.proxy/v1" })).toBe("custom");
+    expect(classifyModelEndpoint({ provider: "openai", baseUrl: "https://relay.example.com/v1" })).toBe("custom");
+
+    const now = "2026-12-12T00:00:00.000Z";
+    const summary = resolveAutoModelSummary(
+      "chr_1",
+      [
+        {
+          id: "chr_1",
+          name: "Chrome 1",
+          browserType: "chrome",
+          profileId: "prof_1",
+          containerName: "ai-browser-chrome-chr_1",
+          status: "running",
+          controlMode: "idle",
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+      [
+        {
+          id: "prof_1",
+          name: "Prof 1",
+          browserType: "chrome",
+          volumeName: "./data/browsers/chrome/profiles/prof_1",
+          boundChromeId: "chr_1",
+          defaultModelId: "mod_nv",
+          status: "bound",
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+      [
+        {
+          id: "mod_ds",
+          name: "Global DS",
+          provider: "deepseek",
+          modelName: "deepseek-chat",
+          baseUrl: null,
+          apiKeyMasked: "sk-****1111",
+          isDefault: true,
+          timeoutMs: 60000,
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: "mod_nv",
+          name: "NVIDIA NIM",
+          provider: "nvidia",
+          modelName: "meta/llama-3.3-70b-instruct",
+          baseUrl: "https://integrate.api.nvidia.com/v1",
+          apiKeyMasked: "nvapi-****2222",
+          isDefault: false,
+          timeoutMs: 60000,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+    );
+    expect(summary).toBe("Auto (Profile Key: NVIDIA NIM / nvidia)");
+  });
+});

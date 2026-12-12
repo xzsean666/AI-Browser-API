@@ -1,0 +1,639 @@
+import crypto from "node:crypto";
+import { Inject, Injectable, Optional } from "@nestjs/common";
+import {
+  TaskAcceptedResponseSchema,
+  TaskQueueStatsSchema,
+  TaskStatusDtoSchema,
+  TerminalTaskStatuses,
+  UnifiedTaskResultSchema,
+  WaitingTaskStatuses,
+  type CreateTaskInput,
+  type TaskAcceptedResponse,
+  type TaskDecisionRequest,
+  type TaskQueueStats,
+  type TaskStatus,
+  type TaskStatusDto,
+  type UnifiedTaskResult,
+} from "@ai-browser/contracts";
+import { Observable } from "rxjs";
+import { ChromesService } from "../chromes/chromes.service";
+import { AppHttpException } from "../common/http-exception.filter";
+import { EngineDispatcherClient } from "../engines/engine-dispatcher.client";
+import { EnginesService } from "../engines/engines.service";
+import { KvdbService } from "../kvdb/kvdb.service";
+import type { TaskRecordKeys, TaskRecordValue } from "../kvdb/schemas";
+import { ModelsService } from "../models/models.service";
+
+export interface TaskSseMessage {
+  data: TaskStatusDto | UnifiedTaskResult | Record<string, unknown>;
+  type?: string;
+}
+
+@Injectable()
+export class TasksService {
+  constructor(
+    @Inject(KvdbService) private readonly kvdb: KvdbService,
+    @Inject(ChromesService) private readonly chromesService: ChromesService,
+    @Inject(ModelsService) private readonly modelsService: ModelsService,
+    @Inject(EnginesService) private readonly enginesService: EnginesService,
+    @Optional() @Inject(EngineDispatcherClient) private readonly engineDispatcher?: EngineDispatcherClient,
+  ) {}
+
+  toStatusDto(rec: TaskRecordValue): TaskStatusDto {
+    return TaskStatusDtoSchema.parse({
+      taskId: rec.taskId,
+      status: rec.status,
+      chromeId: rec.chromeId,
+      tabId: rec.tabId,
+      mode: rec.mode,
+      engine: rec.engineId,
+      model: rec.modelName ?? rec.modelId,
+      progress: rec.progress,
+      currentStep: rec.currentStep,
+      humanReason: rec.humanReason,
+      createdAt: rec.createdAt,
+      startedAt: rec.startedAt,
+      updatedAt: rec.updatedAt,
+      completedAt: rec.completedAt,
+    });
+  }
+
+  toUnifiedResult(rec: TaskRecordValue): UnifiedTaskResult {
+    return UnifiedTaskResultSchema.parse({
+      taskId: rec.taskId,
+      ready: TerminalTaskStatuses.has(rec.status),
+      status: rec.status,
+      success: rec.status === "success",
+      chromeId: rec.chromeId,
+      tabId: rec.tabId,
+      mode: rec.mode,
+      model: rec.modelName ?? rec.modelId,
+      engine: rec.engineId,
+      summary: rec.summary,
+      data: rec.data,
+      verification: rec.verification,
+      error: rec.error,
+      screenshot: rec.screenshot,
+      artifacts: rec.artifacts,
+      executionLog: rec.executionLog,
+      createdAt: rec.createdAt,
+      startedAt: rec.startedAt,
+      completedAt: rec.completedAt,
+    });
+  }
+
+  private toAcceptedResponse(rec: TaskRecordValue): TaskAcceptedResponse {
+    return TaskAcceptedResponseSchema.parse({
+      taskId: rec.taskId,
+      status: "queued",
+      statusUrl: `/api/v1/tasks/${rec.taskId}`,
+      resultUrl: `/api/v1/tasks/${rec.taskId}/result`,
+      eventsUrl: `/api/v1/tasks/${rec.taskId}/events`,
+      createdAt: rec.createdAt,
+    });
+  }
+
+  async createTask(input: CreateTaskInput): Promise<TaskAcceptedResponse> {
+    if (input.idempotencyKey) {
+      const existingByIdem = await this.kvdb.tasks.getBy("idempotencyKey", input.idempotencyKey);
+      if (existingByIdem) {
+        return this.toAcceptedResponse(existingByIdem.value);
+      }
+    }
+
+    const chrome = await this.chromesService.getChromeRecord(input.chromeId);
+    if (chrome.status !== "running" && chrome.status !== "starting") {
+      throw new AppHttpException(
+        409,
+        "CHROME_UNAVAILABLE",
+        `Chrome '${input.chromeId}' is not running (status=${chrome.status})`,
+      );
+    }
+
+    if (input.tabId && chrome.status === "running") {
+      try {
+        const tabs = await this.chromesService.listTabs(input.chromeId);
+        if (Array.isArray(tabs) && !tabs.some((t) => t.targetId === input.tabId || t.id === input.tabId)) {
+          throw new AppHttpException(
+            404,
+            "ELEMENT_NOT_FOUND",
+            `TAB_NOT_FOUND: Tab '${input.tabId}' does not exist on Chrome '${input.chromeId}'`,
+          );
+        }
+      } catch (err) {
+        if (err instanceof AppHttpException && err.message.includes("TAB_NOT_FOUND")) {
+          throw err;
+        }
+      }
+    }
+
+    const engine = await this.enginesService.resolveEngineForTask(input.mode, input.engine);
+    const verificationMode = input.verificationMode ?? (input.mode === "actions" ? "rule" : "hybrid");
+
+    const explicitModelRef = input.model ?? input.modelId;
+    let modelRec = explicitModelRef
+      ? await this.modelsService.getRawModelRecord(explicitModelRef)
+      : null;
+    if (explicitModelRef && !modelRec) {
+      throw new AppHttpException(400, "MODEL_ERROR", `Model '${explicitModelRef}' not found`);
+    }
+
+    if (!modelRec && chrome.profileId) {
+      const boundProfile = await this.kvdb.profiles.get(chrome.profileId);
+      if (boundProfile?.defaultModelId) {
+        modelRec = await this.modelsService.getRawModelRecord(boundProfile.defaultModelId);
+      }
+    }
+
+    if (!modelRec) {
+      modelRec = await this.modelsService.getRawModelRecord(undefined);
+    }
+
+    if (input.mode === "natural" && !modelRec) {
+      throw new AppHttpException(
+        400,
+        "MODEL_ERROR",
+        "No AI API Key / model configured on task, bound profile, or global default for natural-language mode",
+      );
+    }
+
+    const performCreate = async (): Promise<TaskAcceptedResponse> => {
+      if (input.idempotencyKey) {
+        const doubleCheck = await this.kvdb.tasks.getBy("idempotencyKey", input.idempotencyKey);
+        if (doubleCheck) {
+          return this.toAcceptedResponse(doubleCheck.value);
+        }
+      }
+
+      const taskId = `tsk_${crypto.randomUUID().replace(/-/g, "").slice(0, 14)}`;
+      const now = new Date().toISOString();
+      const nowMs = Date.now();
+
+      const record: TaskRecordValue = {
+        taskId,
+        status: "queued",
+        chromeId: input.chromeId,
+        tabId: input.tabId ?? null,
+        tabStrategy: input.tabId ? "target" : (input.tabStrategy ?? "active"),
+        mode: input.mode,
+        instruction: input.instruction ?? null,
+        actions: input.actions ?? null,
+        engineId: engine.id,
+        modelId: modelRec?.id ?? null,
+        modelName: modelRec?.modelName ?? null,
+        verificationMode,
+        extractionSchema: input.extractionSchema ?? null,
+        sensitiveActions: input.sensitiveActions ?? [],
+        timeoutMs: input.timeoutMs ?? 120_000,
+        maxSteps: input.maxSteps ?? 40,
+        priority: input.priority ?? 5,
+        delayMs: input.delayMs ?? 0,
+        strictVerification: input.strictVerification ?? false,
+        idempotencyKey: input.idempotencyKey ?? null,
+        webhookUrl: input.webhookUrl ?? null,
+        progress: 0,
+        currentStep: "Queued for asynchronous execution",
+        humanReason: null,
+        humanNote: null,
+        resumeHint: null,
+        summary: null,
+        data: null,
+        verification: null,
+        error: null,
+        screenshot: null,
+        artifacts: [],
+        executionLog: [],
+        createdAt: now,
+        startedAt: null,
+        updatedAt: now,
+        completedAt: null,
+      };
+
+      const keys: TaskRecordKeys = {
+        chromeId: record.chromeId,
+        status: record.status,
+        mode: record.mode,
+        engineId: record.engineId,
+        modelId: record.modelId,
+        idempotencyKey: record.idempotencyKey,
+        createdAtMs: nowMs,
+      };
+
+      await this.kvdb.tasks.set(taskId, record, { keys });
+      await this.recordTaskEvent(taskId, "task.queued", "queued", "Task accepted and queued");
+
+      const queuePriority = Math.max(0, 100 - (input.priority ?? 5));
+      await this.kvdb.taskQueue.push(
+        { taskId, attemptReason: "initial" },
+        {
+          priority: queuePriority,
+          delayMs: input.delayMs ?? 0,
+          maxAttempts: 3,
+          removeOnComplete: true,
+        },
+      );
+
+      return this.toAcceptedResponse(record);
+    };
+
+    if (input.idempotencyKey) {
+      return this.kvdb.db.idempotent(
+        `create_task:${input.idempotencyKey}`,
+        performCreate,
+        { ttlMs: 86_400_000 },
+      );
+    }
+
+    return performCreate();
+  }
+
+  async listTasks(filters: { status?: string; chromeId?: string; limit?: number } = {}): Promise<TaskStatusDto[]> {
+    const where: Record<string, unknown> = {};
+    if (filters.status) where.status = filters.status;
+    if (filters.chromeId) where.chromeId = filters.chromeId;
+
+    const records = await this.kvdb.tasks.findRecords({
+      ...(Object.keys(where).length > 0 ? { where } : {}),
+      sort: [{ path: "createdAtMs", direction: "desc" }],
+      limit: filters.limit ?? 100,
+    });
+    return records.map((r) => this.toStatusDto(r.value));
+  }
+
+  async getQueueStats(): Promise<TaskQueueStats> {
+    const stats = await this.kvdb.taskQueue.getStats();
+    const pausedOrHuman = await this.kvdb.tasks.count({
+      where: {
+        status: { $in: ["waiting_login", "waiting_verification", "waiting_human"] },
+      },
+    });
+    return TaskQueueStatsSchema.parse({
+      waiting: stats.waiting,
+      active: stats.active,
+      delayed: stats.delayed,
+      completed: stats.completed,
+      failed: stats.failed,
+      pausedOrHuman,
+    });
+  }
+
+  async getTaskStatus(taskId: string): Promise<TaskStatusDto> {
+    const rec = await this.kvdb.tasks.get(taskId);
+    if (!rec) {
+      throw new AppHttpException(404, "ELEMENT_NOT_FOUND", `Task '${taskId}' not found`);
+    }
+    return this.toStatusDto(rec);
+  }
+
+  async getTaskResult(taskId: string): Promise<UnifiedTaskResult> {
+    const rec = await this.kvdb.tasks.get(taskId);
+    if (!rec) {
+      throw new AppHttpException(404, "ELEMENT_NOT_FOUND", `Task '${taskId}' not found`);
+    }
+    return this.toUnifiedResult(rec);
+  }
+
+  async cancelTask(taskId: string): Promise<TaskStatusDto> {
+    const rec = await this.kvdb.tasks.getRecord(taskId);
+    if (!rec) {
+      throw new AppHttpException(404, "ELEMENT_NOT_FOUND", `Task '${taskId}' not found`);
+    }
+
+    const current = rec.value;
+    if (TerminalTaskStatuses.has(current.status)) {
+      return this.toStatusDto(current);
+    }
+
+    const wasRunning = current.status === "running" || current.status === "verifying";
+    const wasWaitingHuman = WaitingTaskStatuses.has(current.status);
+    const now = new Date().toISOString();
+
+    const updated: TaskRecordValue = {
+      ...current,
+      status: "cancelled",
+      currentStep: "Cancelled by user",
+      error: {
+        code: "TASK_CANCELLED",
+        message: "Task was cancelled by caller",
+        retryable: false,
+      },
+      updatedAt: now,
+      completedAt: now,
+    };
+
+    await this.kvdb.tasks.set(taskId, updated, {
+      keys: {
+        chromeId: updated.chromeId,
+        status: "cancelled",
+        mode: updated.mode,
+        engineId: updated.engineId,
+        modelId: updated.modelId,
+        idempotencyKey: updated.idempotencyKey,
+        createdAtMs: Number(rec.columns.createdAtMs ?? Date.now()),
+      },
+    });
+
+    if (wasWaitingHuman) {
+      await this.chromesService.setControlMode(updated.chromeId, "idle").catch(() => {});
+    }
+
+    if (wasRunning && this.engineDispatcher) {
+      const engine = await this.kvdb.engines.get(updated.engineId);
+      if (engine) {
+        await this.engineDispatcher.cancel(engine.url, taskId).catch(() => {});
+      }
+    }
+
+    await this.recordTaskEvent(taskId, "task.cancelled", "cancelled", "Task cancelled");
+    return this.toStatusDto(updated);
+  }
+
+  async resumeTask(taskId: string, input: TaskDecisionRequest = {}): Promise<TaskStatusDto> {
+    const rec = await this.kvdb.tasks.getRecord(taskId);
+    if (!rec) {
+      throw new AppHttpException(404, "ELEMENT_NOT_FOUND", `Task '${taskId}' not found`);
+    }
+    const current = rec.value;
+    if (
+      current.status !== "waiting_login" &&
+      current.status !== "waiting_verification" &&
+      current.status !== "waiting_human"
+    ) {
+      throw new AppHttpException(
+        409,
+        "VALIDATION_ERROR",
+        `Task '${taskId}' is in status '${current.status}' and cannot be resumed`,
+      );
+    }
+
+    const pausedStep =
+      typeof current.resumeHint?.pausedAtStep === "number" ? current.resumeHint.pausedAtStep : null;
+    const base =
+      current.mode === "actions" && pausedStep !== null
+        ? {
+            ...current,
+            resumeHint: {
+              ...(current.resumeHint ?? {}),
+              startFromStep: pausedStep,
+            },
+          }
+        : current;
+
+    return this.requeueAfterHuman(base, Number(rec.columns.createdAtMs ?? Date.now()), "resume", input.note);
+  }
+
+  async approveTask(taskId: string, input: TaskDecisionRequest = {}): Promise<TaskStatusDto> {
+    const rec = await this.kvdb.tasks.getRecord(taskId);
+    if (!rec) {
+      throw new AppHttpException(404, "ELEMENT_NOT_FOUND", `Task '${taskId}' not found`);
+    }
+    const current = rec.value;
+    if (current.status !== "waiting_human") {
+      throw new AppHttpException(
+        409,
+        "VALIDATION_ERROR",
+        `Task '${taskId}' must be in 'waiting_human' status to approve`,
+      );
+    }
+
+    const pausedStep =
+      typeof current.resumeHint?.pausedAtStep === "number" ? current.resumeHint.pausedAtStep : null;
+    const nextActions =
+      current.mode === "actions" && current.actions
+        ? current.actions.map((action, idx) => {
+            const stepNum = idx + 1;
+            const shouldClear =
+              pausedStep !== null ? stepNum === pausedStep : true;
+            if (shouldClear && (action.type === "click" || action.type === "fill") && action.sensitive) {
+              return { ...action, sensitive: false };
+            }
+            return action;
+          })
+        : current.actions;
+
+    const updatedValue: TaskRecordValue = {
+      ...current,
+      actions: nextActions,
+      resumeHint: {
+        ...(current.resumeHint ?? {}),
+        approved: true,
+        ...(pausedStep !== null ? { startFromStep: pausedStep } : {}),
+      },
+    };
+
+    await this.writeAudit("admin", "task.approve", taskId, { note: input.note ?? null });
+    return this.requeueAfterHuman(
+      updatedValue,
+      Number(rec.columns.createdAtMs ?? Date.now()),
+      "approve",
+      input.note,
+    );
+  }
+
+  async rejectTask(taskId: string, input: TaskDecisionRequest = {}): Promise<TaskStatusDto> {
+    const rec = await this.kvdb.tasks.getRecord(taskId);
+    if (!rec) {
+      throw new AppHttpException(404, "ELEMENT_NOT_FOUND", `Task '${taskId}' not found`);
+    }
+    const current = rec.value;
+    if (!WaitingTaskStatuses.has(current.status)) {
+      throw new AppHttpException(
+        409,
+        "VALIDATION_ERROR",
+        `Task '${taskId}' is not awaiting human intervention`,
+      );
+    }
+
+    const now = new Date().toISOString();
+    const message = input.note?.trim() || "Sensitive or manual action rejected by operator";
+    const updated: TaskRecordValue = {
+      ...current,
+      status: "failed",
+      humanNote: input.note ?? null,
+      currentStep: "Rejected by operator",
+      error: {
+        code: "HUMAN_REJECTED",
+        message,
+        retryable: false,
+      },
+      updatedAt: now,
+      completedAt: now,
+    };
+
+    await this.kvdb.tasks.set(taskId, updated, {
+      keys: {
+        chromeId: updated.chromeId,
+        status: "failed",
+        mode: updated.mode,
+        engineId: updated.engineId,
+        modelId: updated.modelId,
+        idempotencyKey: updated.idempotencyKey,
+        createdAtMs: Number(rec.columns.createdAtMs ?? Date.now()),
+      },
+    });
+    await this.chromesService.setControlMode(updated.chromeId, "idle").catch(() => {});
+    await this.writeAudit("admin", "task.reject", taskId, { note: message });
+    await this.recordTaskEvent(taskId, "task.rejected", "failed", message);
+
+    return this.toStatusDto(updated);
+  }
+
+  private async requeueAfterHuman(
+    base: TaskRecordValue,
+    createdAtMs: number,
+    attemptReason: "resume" | "approve",
+    note?: string,
+  ): Promise<TaskStatusDto> {
+    const now = new Date().toISOString();
+    const updated: TaskRecordValue = {
+      ...base,
+      status: "queued",
+      humanReason: null,
+      humanNote: note ?? null,
+      currentStep: `Re-queued after human ${attemptReason}`,
+      error: null,
+      updatedAt: now,
+    };
+
+    await this.kvdb.tasks.set(updated.taskId, updated, {
+      keys: {
+        chromeId: updated.chromeId,
+        status: "queued",
+        mode: updated.mode,
+        engineId: updated.engineId,
+        modelId: updated.modelId,
+        idempotencyKey: updated.idempotencyKey,
+        createdAtMs,
+      },
+    });
+
+    await this.chromesService.setControlMode(updated.chromeId, "idle").catch(() => {});
+    await this.recordTaskEvent(
+      updated.taskId,
+      `task.${attemptReason}`,
+      "queued",
+      `Task re-queued after human ${attemptReason}`,
+    );
+
+    await this.kvdb.taskQueue.push(
+      { taskId: updated.taskId, attemptReason },
+      {
+        priority: Math.max(0, 100 - updated.priority),
+        delayMs: 0,
+        maxAttempts: 3,
+        removeOnComplete: true,
+      },
+    );
+
+    return this.toStatusDto(updated);
+  }
+
+  streamTaskEvents(taskId: string): Observable<TaskSseMessage> {
+    return new Observable<TaskSseMessage>((subscriber) => {
+      let active = true;
+      let watchSub: { unsubscribe(): Promise<void> } | null = null;
+      let pubSub: { unsubscribe(): Promise<void> } | null = null;
+      let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+
+      const emitStatus = (rec: TaskRecordValue) => {
+        if (!active) return;
+        const dto = this.toStatusDto(rec);
+        subscriber.next({
+          type: "status",
+          data: dto,
+        });
+        if (TerminalTaskStatuses.has(rec.status)) {
+          subscriber.next({
+            type: "result",
+            data: this.toUnifiedResult(rec),
+          });
+          active = false;
+          subscriber.complete();
+        }
+      };
+
+      void (async () => {
+        try {
+          const initial = await this.kvdb.tasks.get(taskId);
+          if (!initial) {
+            subscriber.error(new AppHttpException(404, "ELEMENT_NOT_FOUND", `Task '${taskId}' not found`));
+            return;
+          }
+
+          watchSub = await this.kvdb.tasks.watch(taskId, (evt) => {
+            if (evt.value) {
+              emitStatus(evt.value);
+            }
+          });
+          pubSub = await this.kvdb.db.pubsub().subscribe<TaskStatusDto>(`task:${taskId}`, (payload) => {
+            if (!active) return;
+            subscriber.next({ type: "update", data: payload });
+          });
+
+          emitStatus(initial);
+          heartbeatTimer = setInterval(() => {
+            if (!active) return;
+            subscriber.next({
+              type: "heartbeat",
+              data: { taskId, timestamp: new Date().toISOString() },
+            });
+          }, 15_000);
+        } catch (err) {
+          subscriber.error(err);
+        }
+      })();
+
+      return () => {
+        active = false;
+        if (heartbeatTimer) {
+          clearInterval(heartbeatTimer);
+          heartbeatTimer = null;
+        }
+        void watchSub?.unsubscribe().catch(() => {});
+        void pubSub?.unsubscribe().catch(() => {});
+      };
+    });
+  }
+
+  async recordTaskEvent(
+    taskId: string,
+    eventType: string,
+    status: TaskStatus,
+    message: string,
+    payload?: Record<string, unknown>,
+  ): Promise<void> {
+    const id = `evt_${crypto.randomUUID().replace(/-/g, "").slice(0, 14)}`;
+    const now = new Date().toISOString();
+    await this.kvdb.taskEvents
+      .set(
+        id,
+        { id, taskId, eventType, status, message, payload, createdAt: now },
+        { keys: { taskId, eventType, createdAtMs: Date.now() } },
+      )
+      .catch(() => {});
+
+    const current = await this.kvdb.tasks.get(taskId).catch(() => undefined);
+    if (current) {
+      await this.kvdb.db
+        .pubsub()
+        .publish(`task:${taskId}`, this.toStatusDto(current))
+        .catch(() => {});
+    }
+  }
+
+  private async writeAudit(
+    actor: string,
+    action: string,
+    targetId: string,
+    detail: Record<string, unknown>,
+  ): Promise<void> {
+    const id = `aud_${crypto.randomUUID().replace(/-/g, "").slice(0, 14)}`;
+    await this.kvdb.auditLogs
+      .set(
+        id,
+        { id, actor, action, targetId, detail, createdAt: new Date().toISOString() },
+        { keys: { actor, action, targetId, createdAtMs: Date.now() } },
+      )
+      .catch(() => {});
+  }
+}

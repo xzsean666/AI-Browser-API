@@ -1,0 +1,207 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { CdpClient } from "../src/cdp-client";
+import { ManagedDockerClient, type DockerLike } from "../src/docker-client";
+import { buildBrowserManagerServer } from "../src/server";
+
+describe("Browser Manager HTTP Routes & Lifecycle Security", () => {
+  const tempDirs: string[] = [];
+
+  afterEach(async () => {
+    for (const dir of tempDirs.splice(0)) {
+      await fs.promises.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("enforces X-Internal-Token, binds ./data/browsers/chrome directories, and preserves profile directory on delete", async () => {
+    const tmpRoot = await fs.promises.mkdtemp(path.join(os.tmpdir(), "bm-routes-test-"));
+    tempDirs.push(tmpRoot);
+    const dataDir = path.join(tmpRoot, "data");
+
+    const createContainerSpy = vi.fn().mockResolvedValue({
+      inspect: vi.fn().mockResolvedValue({
+        Id: "cid_1",
+        Name: "/ai-browser-chrome-chr_1",
+        State: { Running: false, Status: "created" },
+        Config: {
+          Labels: {
+            "ai-browser.managed": "true",
+            "ai-browser.profileId": "prof_1",
+            "ai-browser.browserType": "chrome",
+          },
+        },
+      }),
+    });
+    const removeContainerSpy = vi.fn().mockResolvedValue(undefined);
+    const startSpy = vi.fn().mockResolvedValue(undefined);
+
+    let createdContainerExists = false;
+    let containerRunning = false;
+    const expectedHostProfile = path.join(dataDir, "browsers", "chrome", "profiles", "prof_1");
+    const expectedHostDownloads = path.join(dataDir, "browsers", "chrome", "downloads", "chr_1");
+
+    const dockerMock: DockerLike = {
+      ping: vi.fn().mockResolvedValue(true),
+      listContainers: vi.fn().mockImplementation(async () => {
+        if (!createdContainerExists) return [];
+        return [
+          {
+            Id: "cid_1",
+            Names: ["/ai-browser-chrome-chr_1"],
+            State: containerRunning ? "running" : "created",
+            Status: containerRunning ? "Up" : "Created",
+            Labels: {
+              "ai-browser.managed": "true",
+              "ai-browser.profileId": "prof_1",
+              "ai-browser.browserType": "chrome",
+            },
+            Mounts: [
+              { Type: "bind", Source: expectedHostProfile, Destination: "/data/profile" },
+              { Type: "bind", Source: expectedHostDownloads, Destination: "/data/downloads" },
+            ],
+          },
+        ];
+      }),
+      createContainer: vi.fn().mockImplementation(async (opts) => {
+        createdContainerExists = true;
+        return createContainerSpy(opts);
+      }),
+      getContainer: vi.fn().mockImplementation(() => ({
+        inspect: vi.fn().mockImplementation(async () => {
+          if (!createdContainerExists) {
+            const err = new Error("Not found") as Error & { statusCode?: number };
+            err.statusCode = 404;
+            throw err;
+          }
+          return {
+            Id: "cid_1",
+            Name: "/ai-browser-chrome-chr_1",
+            State: { Running: containerRunning, Status: containerRunning ? "running" : "created" },
+            Config: {
+              Labels: {
+                "ai-browser.managed": "true",
+                "ai-browser.profileId": "prof_1",
+                "ai-browser.browserType": "chrome",
+              },
+            },
+            Mounts: [
+              { Type: "bind", Source: expectedHostProfile, Destination: "/data/profile" },
+              { Type: "bind", Source: expectedHostDownloads, Destination: "/data/downloads" },
+            ],
+            NetworkSettings: { Networks: { "ai-browser-browsers": {} } },
+          };
+        }),
+        start: vi.fn().mockImplementation(async () => {
+          containerRunning = true;
+          return startSpy();
+        }),
+        stop: vi.fn().mockImplementation(async () => {
+          containerRunning = false;
+        }),
+        restart: vi.fn(),
+        remove: removeContainerSpy,
+      })),
+      listVolumes: vi.fn().mockResolvedValue({ Volumes: [] }),
+      createVolume: vi.fn(),
+      getVolume: vi.fn().mockImplementation(() => ({
+        inspect: vi.fn().mockRejectedValue(Object.assign(new Error("Not found"), { statusCode: 404 })),
+        remove: vi.fn(),
+      })),
+    };
+
+    const cdpMock: Partial<CdpClient> = {
+      waitForReady: vi.fn().mockResolvedValue({
+        webSocketDebuggerUrl: "ws://ai-browser-chrome-chr_1:9222/devtools/browser/1",
+      }),
+      getVersion: vi.fn().mockResolvedValue({
+        webSocketDebuggerUrl: "ws://ai-browser-chrome-chr_1:9222/devtools/browser/1",
+      }),
+      listTabs: vi.fn().mockResolvedValue([
+        { id: "T1", targetId: "T1", title: "New Tab", url: "about:blank", type: "page" },
+      ]),
+      gracefulCloseBrowser: vi.fn().mockResolvedValue(undefined),
+    };
+
+    const app = buildBrowserManagerServer({
+      internalToken: "mgr-secret",
+      dockerClient: new ManagedDockerClient(dockerMock),
+      cdpClient: cdpMock as CdpClient,
+      dataDir,
+      hostDataDir: dataDir,
+    });
+
+    const health = await app.inject({ method: "GET", url: "/health" });
+    expect(health.statusCode).toBe(200);
+
+    const unauth = await app.inject({
+      method: "POST",
+      url: "/internal/chromes",
+      payload: { chromeId: "chr_1", profileId: "prof_1" },
+    });
+    expect(unauth.statusCode).toBe(401);
+
+    const createRes = await app.inject({
+      method: "POST",
+      url: "/internal/chromes",
+      headers: { "x-internal-token": "mgr-secret" },
+      payload: { chromeId: "chr_1", profileId: "prof_1", autoStart: true },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const body = createRes.json();
+    expect(body.status).toBe("running");
+    expect(body.browserType).toBe("chrome");
+
+    const createOpts = createContainerSpy.mock.calls[0]?.[0] as {
+      HostConfig: { Binds: string[]; NetworkMode: string; PortBindings?: unknown; ShmSize: number };
+    };
+    expect(createOpts.HostConfig.NetworkMode).toBe("ai-browser-browsers");
+    expect(createOpts.HostConfig.PortBindings).toBeUndefined();
+    expect(createOpts.HostConfig.ShmSize).toBe(2 * 1024 * 1024 * 1024);
+    expect(createOpts.HostConfig.Binds).toEqual([
+      `${expectedHostProfile}:/data/profile`,
+      `${expectedHostDownloads}:/data/downloads`,
+    ]);
+    expect(fs.existsSync(expectedHostProfile)).toBe(true);
+    expect(fs.existsSync(expectedHostDownloads)).toBe(true);
+
+    // Verify Downloads HTTP endpoints
+    await fs.promises.writeFile(path.join(expectedHostDownloads, "export.csv"), "a,b\n1,2\n", "utf8");
+    const dlListRes = await app.inject({
+      method: "GET",
+      url: "/internal/chromes/chr_1/downloads",
+      headers: { "x-internal-token": "mgr-secret" },
+    });
+    expect(dlListRes.statusCode).toBe(200);
+    expect(dlListRes.json()).toHaveLength(1);
+    expect(dlListRes.json()[0].filename).toBe("export.csv");
+
+    const dlFileRes = await app.inject({
+      method: "GET",
+      url: "/internal/chromes/chr_1/downloads/export.csv",
+      headers: { "x-internal-token": "mgr-secret" },
+    });
+    expect(dlFileRes.statusCode).toBe(200);
+    expect(dlFileRes.body).toBe("a,b\n1,2\n");
+
+    const dlDelRes = await app.inject({
+      method: "DELETE",
+      url: "/internal/chromes/chr_1/downloads/export.csv",
+      headers: { "x-internal-token": "mgr-secret" },
+    });
+    expect(dlDelRes.statusCode).toBe(200);
+
+    // Delete Chrome must NOT remove profile directory; empty downloads dir is cleaned up
+    const delRes = await app.inject({
+      method: "DELETE",
+      url: "/internal/chromes/chr_1",
+      headers: { "x-internal-token": "mgr-secret" },
+    });
+    expect(delRes.statusCode).toBe(200);
+    expect(cdpMock.gracefulCloseBrowser).toHaveBeenCalledWith("ai-browser-chrome-chr_1", 9222);
+    expect(removeContainerSpy).toHaveBeenCalledTimes(1);
+    expect(fs.existsSync(expectedHostProfile)).toBe(true);
+    expect(fs.existsSync(expectedHostDownloads)).toBe(false);
+  });
+});

@@ -1,0 +1,170 @@
+import { chromium, type Browser, type Page } from "playwright-core";
+import type { EngineExecuteRequest, EngineExecuteResponse, TabStrategy } from "@ai-browser/contracts";
+import { executeActionSequence, type PlaywrightPageLike } from "./action-executor";
+
+export interface CdpConnectionOps {
+  connectOverCDP(cdpWsUrl: string): Promise<Browser>;
+}
+
+/**
+ * Resolves a Chrome CDP targetId for a Playwright Page via CDP Target.getTargetInfo.
+ */
+async function getPageTargetId(page: Page): Promise<string | null> {
+  try {
+    const context = page.context();
+    const session = await context.newCDPSession(page);
+    try {
+      const info = (await session.send("Target.getTargetInfo")) as {
+        targetInfo?: { targetId?: string };
+      };
+      return info.targetInfo?.targetId ?? null;
+    } finally {
+      await session.detach().catch(() => {});
+    }
+  } catch {
+    return null;
+  }
+}
+
+async function resolveTargetPage(
+  browser: Browser,
+  strategy: TabStrategy,
+  targetId?: string | null,
+): Promise<{ page: Page; targetId: string | null; createdTempPage: boolean }> {
+  const contexts = browser.contexts();
+  const defaultContext = contexts[0];
+  if (!defaultContext) {
+    throw new Error("No browser context found on connected Chrome");
+  }
+
+  if (strategy === "new") {
+    const page = await defaultContext.newPage();
+    await page.bringToFront().catch(() => {});
+    const resolvedId = await getPageTargetId(page);
+    return { page, targetId: resolvedId, createdTempPage: true };
+  }
+
+  const pages = defaultContext.pages();
+  if (targetId) {
+    for (const p of pages) {
+      const pid = await getPageTargetId(p);
+      if (pid === targetId) {
+        await p.bringToFront().catch(() => {});
+        return { page: p, targetId: pid, createdTempPage: false };
+      }
+    }
+    throw new Error(`TAB_NOT_FOUND:${targetId}`);
+  }
+
+  const lastActive = pages[pages.length - 1];
+  if (lastActive) {
+    await lastActive.bringToFront().catch(() => {});
+    return { page: lastActive, targetId: await getPageTargetId(lastActive), createdTempPage: false };
+  }
+
+  const created = await defaultContext.newPage();
+  await created.bringToFront().catch(() => {});
+  return { page: created, targetId: await getPageTargetId(created), createdTempPage: true };
+}
+
+/**
+ * Disconnects the task-level Playwright CDP WebSocket transport returned by `connectOverCDP`.
+ * In playwright-core (`_connectOverCDPImpl`), `browser.close()` invokes `chromeTransport.closeAndWait()`
+ * without sending CDP `Browser.close` to the remote Chrome process and without closing Playwright's
+ * shared internal RPC `_connection` singleton.
+ */
+export async function detachCdpClient(browser: Browser): Promise<void> {
+  if (typeof browser.close === "function") {
+    await browser.close();
+  }
+}
+
+export class CdpTaskRunner {
+  private readonly activeTasks = new Map<string, AbortController>();
+
+  constructor(private readonly connector: CdpConnectionOps = chromium) {}
+
+  get activeCount(): number {
+    return this.activeTasks.size;
+  }
+
+  cancel(taskId: string): boolean {
+    const controller = this.activeTasks.get(taskId);
+    if (!controller) return false;
+    controller.abort();
+    return true;
+  }
+
+  async run(request: EngineExecuteRequest): Promise<EngineExecuteResponse> {
+    if (request.mode !== "actions" || !request.actions || request.actions.length === 0) {
+      return {
+        taskId: request.taskId,
+        executionStatus: "failed",
+        errorCode: "VALIDATION_ERROR",
+        errorMessage: "playwright-worker requires mode='actions' with non-empty actions array",
+        artifacts: [],
+        executionLog: [],
+      };
+    }
+
+    const controller = new AbortController();
+    const timeoutTimer = setTimeout(() => controller.abort(), request.limits.timeoutMs);
+    this.activeTasks.set(request.taskId, controller);
+
+    let browser: Browser | null = null;
+    try {
+      browser = await this.connector.connectOverCDP(request.cdpWsUrl);
+      const { page, targetId } = await resolveTargetPage(
+        browser,
+        request.tabStrategy,
+        request.targetId,
+      );
+
+      const effectiveActions =
+        request.resumeContext?.approved === true
+          ? request.actions.map((action, idx) =>
+              idx === 0 && (action.type === "click" || action.type === "fill") && action.sensitive
+                ? { ...action, sensitive: false }
+                : action,
+            )
+          : request.actions;
+
+      return await executeActionSequence({
+        taskId: request.taskId,
+        page: page as unknown as PlaywrightPageLike,
+        targetId,
+        actions: effectiveActions,
+        sensitiveActions:
+          request.resumeContext?.approved === true ? [] : request.sensitiveActions,
+        maxSteps: request.limits.maxSteps,
+        signal: controller.signal,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.startsWith("TAB_NOT_FOUND:")) {
+        return {
+          taskId: request.taskId,
+          executionStatus: "failed",
+          errorCode: "ELEMENT_NOT_FOUND",
+          errorMessage: `Requested tab '${msg.slice("TAB_NOT_FOUND:".length)}' not found`,
+          artifacts: [],
+          executionLog: [],
+        };
+      }
+      return {
+        taskId: request.taskId,
+        executionStatus: "failed",
+        errorCode: "CHROME_UNAVAILABLE",
+        errorMessage: msg,
+        artifacts: [],
+        executionLog: [],
+      };
+    } finally {
+      clearTimeout(timeoutTimer);
+      this.activeTasks.delete(request.taskId);
+      if (browser) {
+        await detachCdpClient(browser).catch(() => {});
+      }
+    }
+  }
+}

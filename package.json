@@ -1,0 +1,26 @@
+{
+  "name": "ai-browser-api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI Browser API — container-isolated multi-Chrome automation platform",
+  "packageManager": "pnpm@12.15.0",
+  "engines": {
+    "node": ">=22.13.0",
+    "pnpm": ">=9.0.0"
+  },
+  "scripts": {
+    "build": "pnpm -r --if-present build",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "pnpm -r --if-present test",
+    "lint": "eslint .",
+    "security:check": "bash scripts/security-check.sh",
+    "test:e2e": "vitest run --dir tests/e2e",
+    "test:security": "vitest run --dir tests/security"
+  },
+  "devDependencies": {
+    "eslint": "^9.22.0",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.26.1",
+    "vitest": "^3.0.8"
+  }
+}

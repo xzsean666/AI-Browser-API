@@ -1,0 +1,252 @@
+services:
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    restart: unless-stopped
+    environment:
+      # Minimal permissions required for browser-manager to manage Chrome containers & volumes
+      CONTAINERS: "1"
+      VOLUMES: "1"
+      NETWORKS: "1"
+      INFO: "1"
+      VERSION: "1"
+      PING: "1"
+      POST: "1"
+      ALLOW_START: "1"
+      ALLOW_STOP: "1"
+      ALLOW_RESTARTS: "1"
+      # Explicitly deny high-risk endpoints
+      EXEC: "0"
+      IMAGES: "0"
+      SWARM: "0"
+      BUILD: "0"
+      COMMIT: "0"
+      CONFIGS: "0"
+      SECRETS: "0"
+      SERVICES: "0"
+      TASKS: "0"
+      NODES: "0"
+      SYSTEM: "0"
+      AUTH: "0"
+      PLUGINS: "0"
+      DISTRIBUTION: "0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - ai-browser-control
+    security_opt:
+      - no-new-privileges:true
+
+  data-init:
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    image: ai-browser/api:dev
+    user: "0:0"
+    restart: "no"
+    command:
+      - node
+      - -e
+      - |
+        const fs = require("node:fs");
+        const { execFileSync } = require("node:child_process");
+        const dirs = [
+          "/data/kvdb",
+          "/data/postgres",
+          "/data/browsers",
+          "/data/browsers/chrome",
+          "/data/browsers/chrome/profiles",
+          "/data/browsers/chrome/downloads",
+        ];
+        for (const dir of dirs) {
+          fs.mkdirSync(dir, { recursive: true });
+        }
+        const ensureOwner = (target) => {
+          const st = fs.statSync(target);
+          if (st.uid !== 1000 || st.gid !== 1000) {
+            execFileSync("chown", ["-R", "1000:1000", target]);
+          }
+        };
+        ensureOwner("/data/kvdb");
+        ensureOwner("/data/browsers");
+    volumes:
+      - ./data:/data
+    networks:
+      - ai-browser-data
+    security_opt:
+      - no-new-privileges:true
+
+  postgres:
+    image: postgres:18-alpine
+    profiles:
+      - postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ai_browser}
+      POSTGRES_USER: ${POSTGRES_USER:-ai_browser}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-postgres-password}
+    volumes:
+      - ./data/postgres:/var/lib/postgresql
+    depends_on:
+      data-init:
+        condition: service_completed_successfully
+    networks:
+      - ai-browser-data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ai_browser} -d ${POSTGRES_DB:-ai_browser}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    security_opt:
+      - no-new-privileges:true
+
+  browser-manager:
+    build:
+      context: .
+      dockerfile: services/browser-manager/Dockerfile
+    image: ai-browser/browser-manager:dev
+    restart: unless-stopped
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      BROWSER_MANAGER_PORT: ${BROWSER_MANAGER_PORT:-3002}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-replace-with-strong-internal-service-token}
+      DOCKER_HOST: ${DOCKER_HOST:-tcp://docker-socket-proxy:2375}
+      CHROME_BASE_IMAGE: ${CHROME_BASE_IMAGE:-ai-browser/chrome-base:dev}
+      CHROME_SHM_SIZE_BYTES: ${CHROME_SHM_SIZE_BYTES:-2147483648}
+      CHROME_BROWSERS_NETWORK: ${CHROME_BROWSERS_NETWORK:-ai-browser-browsers}
+      DATA_DIR: /app/data
+      HOST_DATA_DIR: ${HOST_DATA_DIR:-}
+      CHROME_MEMORY_BYTES: ${CHROME_MEMORY_BYTES:-2147483648}
+      CHROME_CPU_CORES: ${CHROME_CPU_CORES:-2}
+      CHROME_PIDS_LIMIT: ${CHROME_PIDS_LIMIT:-512}
+      MAX_RUNNING_CHROMES: ${MAX_RUNNING_CHROMES:-20}
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      data-init:
+        condition: service_completed_successfully
+      docker-socket-proxy:
+        condition: service_started
+    networks:
+      - ai-browser-control
+      - ai-browser-browsers
+    security_opt:
+      - no-new-privileges:true
+
+  playwright-worker:
+    build:
+      context: .
+      dockerfile: services/playwright-worker/Dockerfile
+    image: ai-browser/playwright-worker:dev
+    restart: unless-stopped
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PLAYWRIGHT_WORKER_PORT: ${PLAYWRIGHT_WORKER_PORT:-3003}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-replace-with-strong-internal-service-token}
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+    networks:
+      - ai-browser-control
+      - ai-browser-browsers
+    security_opt:
+      - no-new-privileges:true
+
+  browser-use-worker:
+    build:
+      context: .
+      dockerfile: services/browser-use-worker/Dockerfile
+    image: ai-browser/browser-use-worker:dev
+    restart: unless-stopped
+    environment:
+      BROWSER_USE_WORKER_PORT: ${BROWSER_USE_WORKER_PORT:-8000}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-replace-with-strong-internal-service-token}
+      BROWSER_USE_MAX_CONCURRENCY: ${BROWSER_USE_MAX_CONCURRENCY:-2}
+    networks:
+      - ai-browser-control
+      - ai-browser-browsers
+    security_opt:
+      - no-new-privileges:true
+
+  api:
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    image: ai-browser/api:dev
+    restart: unless-stopped
+    ports:
+      - "${API_PORT:-3001}:3001"
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      API_PORT: ${API_PORT:-3001}
+      KVDB_DRIVER: ${KVDB_DRIVER:-sqlite}
+      KVDB_URL: ${KVDB_URL:-./data/kvdb/ai-browser.sqlite}
+      API_TOKENS: ${API_TOKENS:-replace-with-strong-api-token}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-replace-with-strong-internal-service-token}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      WEBHOOK_SIGNING_SECRET: ${WEBHOOK_SIGNING_SECRET:-}
+      BROWSER_MANAGER_URL: ${BROWSER_MANAGER_URL:-http://browser-manager:3002}
+      PLAYWRIGHT_WORKER_URL: ${PLAYWRIGHT_WORKER_URL:-http://playwright-worker:3003}
+      BROWSER_USE_WORKER_URL: ${BROWSER_USE_WORKER_URL:-http://browser-use-worker:8000}
+      ENGINES_CONFIG_PATH: /app/config/engines.yml
+      TASK_WORKER_CONCURRENCY: ${TASK_WORKER_CONCURRENCY:-4}
+      ARTIFACT_TTL_MS: ${ARTIFACT_TTL_MS:-604800000}
+    volumes:
+      - ./data/kvdb:/app/data/kvdb
+      - ./config/engines.yml:/app/config/engines.yml:ro
+    depends_on:
+      data-init:
+        condition: service_completed_successfully
+      browser-manager:
+        condition: service_healthy
+      playwright-worker:
+        condition: service_healthy
+      browser-use-worker:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+        required: false
+    networks:
+      - ai-browser-edge
+      - ai-browser-data
+      - ai-browser-control
+      - ai-browser-browsers
+    security_opt:
+      - no-new-privileges:true
+
+  web:
+    build:
+      context: .
+      dockerfile: services/web/Dockerfile
+    image: ai-browser/web:dev
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: "3000"
+      HOSTNAME: "0.0.0.0"
+      API_INTERNAL_URL: ${API_INTERNAL_URL:-http://api:3001}
+      WEB_SESSION_SECRET: ${WEB_SESSION_SECRET:-replace-with-at-least-32-chars-session-secret}
+      NEXT_PUBLIC_API_WS_URL: ${NEXT_PUBLIC_API_WS_URL:-}
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - ai-browser-edge
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  ai-browser-edge:
+    name: ai-browser-edge
+    driver: bridge
+  ai-browser-data:
+    name: ai-browser-data
+    driver: bridge
+    internal: true
+  ai-browser-control:
+    name: ai-browser-control
+    driver: bridge
+    internal: true
+  ai-browser-browsers:
+    name: ai-browser-browsers
+    driver: bridge

@@ -1,0 +1,23 @@
+{
+  "name": "@ai-browser/playwright-worker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Stateless Fastify + playwright-core Action DSL v1 execution worker via CDP",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "start": "node dist/server.js",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ai-browser/contracts": "workspace:*",
+    "fastify": "^5.2.1",
+    "playwright-core": "^1.51.1",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.8"
+  }
+}

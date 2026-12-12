@@ -1,0 +1,234 @@
+import type {
+  ChromeControlMode,
+  ChromeDto,
+  CreateTaskInput,
+  EngineMode,
+  ModelDto,
+  ModelProvider,
+  ProfileDto,
+  TaskStatus,
+  UpdateModelInput,
+  VerificationMode,
+} from "@ai-browser/contracts";
+
+export const NAV_ITEMS = [
+  { href: "/", label: "Overview" },
+  { href: "/chromes", label: "Chromes & GUI" },
+  { href: "/profiles", label: "Profiles" },
+  { href: "/tasks", label: "Tasks" },
+  { href: "/templates", label: "Templates" },
+  { href: "/models", label: "AI Keys / Models" },
+  { href: "/engines", label: "Engines" },
+] as const;
+
+export interface ProviderPreset {
+  provider: ModelProvider;
+  label: string;
+  category: "official" | "custom";
+  defaultBaseUrl: string;
+  exampleModel: string;
+  keyPlaceholder: string;
+}
+
+export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
+  {
+    provider: "openai",
+    label: "OpenAI (Official)",
+    category: "official",
+    defaultBaseUrl: "https://api.openai.com/v1",
+    exampleModel: "gpt-4o-mini",
+    keyPlaceholder: "sk-...",
+  },
+  {
+    provider: "deepseek",
+    label: "DeepSeek (Official)",
+    category: "official",
+    defaultBaseUrl: "https://api.deepseek.com/v1",
+    exampleModel: "deepseek-chat",
+    keyPlaceholder: "sk-...",
+  },
+  {
+    provider: "gemini",
+    label: "Google Gemini (Official)",
+    category: "official",
+    defaultBaseUrl: "https://generativelanguage.googleapis.com/v1beta",
+    exampleModel: "gemini-2.5-flash",
+    keyPlaceholder: "AIza...",
+  },
+  {
+    provider: "qwen",
+    label: "Qwen / DashScope (Official)",
+    category: "official",
+    defaultBaseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    exampleModel: "qwen-plus",
+    keyPlaceholder: "sk-...",
+  },
+  {
+    provider: "nvidia",
+    label: "NVIDIA NIM (Official)",
+    category: "official",
+    defaultBaseUrl: "https://integrate.api.nvidia.com/v1",
+    exampleModel: "meta/llama-3.3-70b-instruct",
+    keyPlaceholder: "nvapi-...",
+  },
+  {
+    provider: "openai_compatible",
+    label: "Custom / OpenAI-Compatible Endpoint",
+    category: "custom",
+    defaultBaseUrl: "",
+    exampleModel: "your-model-id",
+    keyPlaceholder: "sk-... or custom token",
+  },
+];
+
+export function getProviderPreset(provider: ModelProvider): ProviderPreset {
+  return PROVIDER_PRESETS.find((p) => p.provider === provider) ?? PROVIDER_PRESETS[PROVIDER_PRESETS.length - 1]!;
+}
+
+export function classifyModelEndpoint(model: Pick<ModelDto, "provider" | "baseUrl">): "official" | "custom" {
+  if (model.provider === "openai_compatible") {
+    return "custom";
+  }
+  const preset = getProviderPreset(model.provider);
+  const normalizedBase = model.baseUrl?.trim().replace(/\/+$/, "") ?? "";
+  if (normalizedBase && preset.defaultBaseUrl && normalizedBase !== preset.defaultBaseUrl) {
+    return "custom";
+  }
+  return "official";
+}
+
+export function resolveAutoModelSummary(
+  chromeId: string,
+  chromes: ChromeDto[],
+  profiles: ProfileDto[],
+  models: ModelDto[],
+): string {
+  const chrome = chromes.find((c) => c.id === chromeId);
+  const profile = chrome ? profiles.find((p) => p.id === chrome.profileId) : undefined;
+  const profileModel = profile?.defaultModelId
+    ? models.find((m) => m.id === profile.defaultModelId)
+    : undefined;
+  if (profileModel) {
+    return `Auto (Profile Key: ${profileModel.name} / ${profileModel.provider})`;
+  }
+  const globalDefault = models.find((m) => m.isDefault);
+  if (globalDefault) {
+    return `Auto (Global Default: ${globalDefault.name} / ${globalDefault.provider})`;
+  }
+  return "Auto (No AI Key configured yet)";
+}
+
+export function buildUpdateModelPayload(draft: {
+  name: string;
+  provider: ModelProvider;
+  modelName: string;
+  baseUrl: string;
+  apiKey: string;
+  notes?: string;
+}): UpdateModelInput {
+  return {
+    name: draft.name.trim(),
+    provider: draft.provider,
+    modelName: draft.modelName.trim(),
+    baseUrl: draft.baseUrl.trim() ? draft.baseUrl.trim() : null,
+    ...(draft.notes !== undefined ? { notes: draft.notes.trim() || null } : {}),
+    // Omit apiKey when left blank so the existing encrypted key is preserved
+    ...(draft.apiKey.trim() ? { apiKey: draft.apiKey.trim() } : {}),
+  };
+}
+
+export function describeControlMode(mode: ChromeControlMode): { label: string; badgeClass: string } {
+  switch (mode) {
+    case "idle":
+      return { label: "Idle (Ready for AI tasks)", badgeClass: "ok" };
+    case "ai_busy":
+      return { label: "AI Busy (Locked)", badgeClass: "warn" };
+    case "paused_waiting_human":
+      return { label: "Paused Waiting Human", badgeClass: "warn" };
+    case "human_takeover":
+      return { label: "Human Takeover (AI Blocked)", badgeClass: "err" };
+  }
+}
+
+export function toBffArtifactUrl(apiPath: string | null): string | null {
+  if (!apiPath) return null;
+  if (apiPath.startsWith("/api/v1/")) {
+    return `/api/backend/${apiPath.slice("/api/v1/".length)}`;
+  }
+  return apiPath;
+}
+
+export function getHumanInterventionActions(status: TaskStatus): {
+  showResume: boolean;
+  showApproveReject: boolean;
+} {
+  return {
+    showResume: status === "waiting_login" || status === "waiting_verification",
+    showApproveReject: status === "waiting_human",
+  };
+}
+
+export interface TaskPayloadDraft {
+  chromeId: string;
+  tabId?: string;
+  tabStrategy?: "active" | "new" | "target";
+  mode: EngineMode;
+  instruction: string;
+  actionsJson: string;
+  modelId: string;
+  engineId: string;
+  priority?: number;
+  idempotencyKey?: string;
+  timeoutMs?: number;
+  maxSteps?: number;
+  verificationMode?: VerificationMode | "";
+  strictVerification?: boolean;
+  sensitiveActionsText?: string;
+  webhookUrl?: string;
+}
+
+/** Shared builder for TaskSubmitForm and Chrome AI Operator (avoids duplicated validation). */
+export function buildCreateTaskPayload(input: TaskPayloadDraft): CreateTaskInput {
+  const cleanTabId = input.tabId?.trim();
+  const strategy =
+    input.tabStrategy ?? (cleanTabId ? ("target" as const) : ("active" as const));
+  const sensitiveActions = (input.sensitiveActionsText ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const base = {
+    chromeId: input.chromeId,
+    ...(strategy === "target" && cleanTabId ? { tabId: cleanTabId } : {}),
+    tabStrategy: strategy,
+    mode: input.mode,
+    ...(input.modelId ? { model: input.modelId } : {}),
+    ...(input.engineId ? { engine: input.engineId } : {}),
+    priority: Number.isFinite(input.priority) ? Number(input.priority) : 5,
+    timeoutMs:
+      input.timeoutMs && Number.isFinite(input.timeoutMs) ? Number(input.timeoutMs) : 120_000,
+    maxSteps: input.maxSteps && Number.isFinite(input.maxSteps) ? Number(input.maxSteps) : 40,
+    delayMs: 0,
+    strictVerification: Boolean(input.strictVerification),
+    ...(input.verificationMode ? { verificationMode: input.verificationMode } : {}),
+    ...(sensitiveActions.length > 0 ? { sensitiveActions } : {}),
+    ...(input.webhookUrl?.trim() ? { webhookUrl: input.webhookUrl.trim() } : {}),
+    ...(input.idempotencyKey?.trim() ? { idempotencyKey: input.idempotencyKey.trim() } : {}),
+  };
+
+  if (input.mode === "natural") {
+    return {
+      ...base,
+      instruction: input.instruction.trim(),
+    };
+  }
+
+  const parsedActions = JSON.parse(input.actionsJson);
+  if (!Array.isArray(parsedActions) || parsedActions.length === 0) {
+    throw new Error("Actions JSON must be a non-empty array");
+  }
+  return {
+    ...base,
+    actions: parsedActions,
+  };
+}

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>AI Browser Mock Orders Admin</title>
+    <style>
+      body { font-family: sans-serif; margin: 24px; background: #111827; color: #f3f4f6; }
+      table { border-collapse: collapse; margin-top: 16px; width: 100%; }
+      td, th { border: 1px solid #374151; padding: 8px; text-align: left; }
+    </style>
+  </head>
+  <body>
+    <h1 id="page-title">Orders Dashboard</h1>
+    <p id="status-banner">Authenticated session active</p>
+    <div id="probe-status">Probe: missing</div>
+    <div id="cookie-status">Cookie: missing</div>
+
+    <form id="filter-form" onsubmit="event.preventDefault(); document.getElementById('search-result').textContent = 'Filtered: ' + document.getElementById('search-input').value;">
+      <input id="search-input" type="text" placeholder="Order filter" />
+      <select id="status-select">
+        <option value="all">All</option>
+        <option value="paid">Paid</option>
+      </select>
+      <button id="apply-btn" type="submit">Apply</button>
+    </form>
+
+    <div id="search-result">Filtered: none</div>
+
+    <button id="save-probe-btn" type="button" onclick="localStorage.setItem('ai_browser_persistence_probe', 'retained-v1'); document.cookie = 'ai_browser_session_probe=cookie-ok; path=/; max-age=3600'; document.getElementById('probe-status').textContent = 'Probe: retained-v1'; var m = document.cookie.match(/(?:^|;\s*)ai_browser_session_probe=([^;]+)/); document.getElementById('cookie-status').textContent = 'Cookie: ' + (m ? m[1] : 'missing');">
+      Save Persistence Probe
+    </button>
+
+    <button id="pay-btn" type="button" onclick="document.getElementById('payment-status').textContent='Payment Executed';">
+      Confirm Payment
+    </button>
+    <div id="payment-status">Pending Confirmation</div>
+
+    <table id="orders-table">
+      <thead>
+        <tr><th>Order ID</th><th>Amount</th></tr>
+      </thead>
+      <tbody>
+        <tr><td class="order-id">ORD-1001</td><td class="order-amount">$249.00</td></tr>
+        <tr><td class="order-id">ORD-1002</td><td class="order-amount">$99.50</td></tr>
+      </tbody>
+    </table>
+
+    <script>
+      if (window.location.search.includes("set_probe=1")) {
+        localStorage.setItem("ai_browser_persistence_probe", "retained-v1");
+        document.cookie = "ai_browser_session_probe=cookie-ok; path=/; max-age=3600";
+      }
+      var stored = localStorage.getItem("ai_browser_persistence_probe");
+      document.getElementById("probe-status").textContent = "Probe: " + (stored || "missing");
+      var cookieMatch = document.cookie.match(/(?:^|;\s*)ai_browser_session_probe=([^;]+)/);
+      document.getElementById("cookie-status").textContent = "Cookie: " + (cookieMatch ? cookieMatch[1] : "missing");
+    </script>
+  </body>
+</html>
