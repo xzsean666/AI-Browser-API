@@ -367,7 +367,7 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
           decryptedModel = {
             id: modelRec.id,
             provider: modelRec.provider,
-            modelName: modelRec.modelName,
+            modelName: freshTask.modelName || modelRec.modelName,
             baseUrl: modelRec.baseUrl,
             apiKey: this.modelsService.decryptApiKey(modelRec),
             timeoutMs: modelRec.timeoutMs,

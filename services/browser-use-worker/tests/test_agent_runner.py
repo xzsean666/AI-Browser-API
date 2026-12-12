@@ -209,6 +209,36 @@ async def test_agent_runner_detects_needs_human_signals_and_redacts_secrets():
     assert "[REDACTED]" in (err_resp.errorMessage or "")
 
 
+async def test_agent_runner_falls_back_to_use_vision_false_on_multimodal_error():
+    seen_use_vision: list[Any] = []
+
+    class _FallbackAgent:
+        def __init__(self, **kwargs: Any) -> None:
+            self.use_vision = kwargs.get("use_vision")
+            seen_use_vision.append(self.use_vision)
+
+        async def run(self, **kwargs: Any) -> _FakeHistory:
+            if self.use_vision is not False:
+                raise RuntimeError(
+                    "Received multimodal data but multimodal processing is not enabled"
+                )
+            return _FakeHistory(status="completed", text="Text-only completed", success=True)
+
+        async def close(self) -> None:
+            return None
+
+    runner = AgentRunner(
+        browser_factory=lambda cdp_url: _FakeBrowser(cdp_url, {"alive": True}),
+        agent_factory=lambda **kw: _FallbackAgent(**kw),
+        llm_factory=lambda m: object(),
+    )
+
+    resp = await runner.execute(_sample_request(), is_cancelled=lambda _: False)
+    assert resp.executionStatus == EngineExecutionStatus.COMPLETED
+    assert resp.summary == "Text-only completed"
+    assert seen_use_vision == [None, False]
+
+
 def test_http_execute_and_cancel_wiring(monkeypatch):
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "worker-secret")
     get_settings.cache_clear()

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ChromeDownloadFileSchema,
   CreateChromeSchema,
+  CreateModelSchema,
   CreatePromptTemplateSchema,
   CreateTaskSchema,
   EngineExecuteRequestSchema,
@@ -193,5 +194,29 @@ describe("Canonical Error Codes and Async Contracts", () => {
       downloadUrl: "/api/v1/chromes/chr_01/downloads/report.csv",
     });
     expect(dl.filename).toBe("report.csv");
+
+    const clonedModel = CreateModelSchema.parse({
+      name: "NVIDIA Nemotron 30B",
+      provider: "nvidia",
+      modelName: "nvidia/nemotron-3.5-lightning-30b-a3b",
+      sourceModelId: "mod_parent",
+    });
+    expect(clonedModel.sourceModelId).toBe("mod_parent");
+
+    expect(() =>
+      CreateModelSchema.parse({
+        name: "Missing Key",
+        provider: "nvidia",
+        modelName: "nvidia/nemotron-3.5-lightning-30b-a3b",
+      }),
+    ).toThrow();
+
+    const taskWithModelName = CreateTaskSchema.parse({
+      chromeId: "chr_01",
+      mode: "natural",
+      instruction: "Check page",
+      modelName: "nvidia/nemotron-3.5-lightning-30b-a3b",
+    });
+    expect(taskWithModelName.modelName).toBe("nvidia/nemotron-3.5-lightning-30b-a3b");
   });
 });

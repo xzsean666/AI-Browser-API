@@ -166,6 +166,18 @@ describe("TasksService (Full Async, Idempotency & Cancel)", () => {
       });
       const tExplicitRecord = await kvdb.tasks.get(tExplicit.taskId);
       expect(tExplicitRecord?.modelId).toBe(taskKey.id);
+
+      // 4) Per-task modelName override keeps the bound key group but switches modelName
+      const tModelOverride = await tasks.createTask({
+        chromeId: "chr_1",
+        tabStrategy: "active",
+        mode: "natural",
+        instruction: "Check per-task modelName override",
+        modelName: "nvidia/nemotron-3.5-lightning-30b-a3b",
+      });
+      const tOverrideRecord = await kvdb.tasks.get(tModelOverride.taskId);
+      expect(tOverrideRecord?.modelId).toBe(profileKey.id);
+      expect(tOverrideRecord?.modelName).toBe("nvidia/nemotron-3.5-lightning-30b-a3b");
     } finally {
       await kvdb.onModuleDestroy();
     }

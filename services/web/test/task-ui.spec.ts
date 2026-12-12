@@ -17,12 +17,14 @@ describe("Task & Model UI Helpers", () => {
       instruction: "Read latest 5 orders",
       actionsJson: "[]",
       modelId: "mod_1",
+      modelName: "nvidia/nemotron-3.5-lightning-30b-a3b",
       engineId: "",
       priority: 10,
       idempotencyKey: "req-1",
     });
     expect(nat.mode).toBe("natural");
     expect(nat.instruction).toBe("Read latest 5 orders");
+    expect(nat.modelName).toBe("nvidia/nemotron-3.5-lightning-30b-a3b");
 
     const act = buildCreateTaskPayload({
       chromeId: "chr_1",
@@ -130,6 +132,6 @@ describe("Task & Model UI Helpers", () => {
         },
       ],
     );
-    expect(summary).toBe("Auto (Profile Key: NVIDIA NIM / nvidia)");
+    expect(summary).toBe("Auto (Profile Key: NVIDIA NIM — nvidia/meta/llama-3.3-70b-instruct)");
   });
 });

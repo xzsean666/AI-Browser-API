@@ -92,11 +92,12 @@
   - `browser-manager` 挂载 `./data:/app/data`，通过 `HOST_DATA_DIR` 或容器自检（`resolveSelfBindSource`）自动解析宿主机绝对路径后绑定至新建浏览器容器，保留“删除容器不删 Profile 目录”约束，并在 `data-init` 中保障非 root 容器（uid `1000`）的目录读写权限。
 
 ### ADR-012：统一 AI API Key 管理与三级路由（官方 / NVIDIA / 自定义 + Profile 绑定）
-- **状态**：`ACCEPTED`（2026-12-12 新增并落地）
+- **状态**：`ACCEPTED`（2026-12-12 新增并落地；同日扩展同 Key 多模型分组与推理/纯文本模型兼容）
 - **决策**：
   - 扩展 `ModelProvider` 支持 `nvidia`（NVIDIA NIM 默认端点 `https://integrate.api.nvidia.com/v1`）与自定义兼容端点 `openai_compatible`，统一由 `/api/v1/models` 与 `/api/v1/ai-keys` 管理并采用 `AES-256-GCM` 加密存储。
+  - 支持通过 `sourceModelId` 复用已有配置组的加密 API Key 创建多个不同模型分组（返回非可逆 `keyFingerprint` 识别同源密钥），并在任务级支持 `modelName` 临时覆盖模型 ID。
   - 在 `Profile` 实体引入 `defaultModelId`（`PUT /api/v1/profiles/:id`），支持为不同业务 Profile 绑定独立 AI Key（删除 Key 时自动解绑关联 Profile）。
-  - 任务派发遵循 `任务显式指定 model/modelId -> Chrome 关联 Profile defaultModelId -> 全局默认 Key` 三级优先级解析。
+  - 任务派发遵循 `任务显式指定 model/modelId（匹配 id / name / modelName） -> Chrome 关联 Profile defaultModelId -> 全局默认 Key` 三级优先级解析。
 
 ### ADR-013：图形化浏览器 AI 操作控制台（Remote Desktop + AI Operator）
 - **状态**：`ACCEPTED`（2026-12-12 新增并落地）

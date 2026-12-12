@@ -32,6 +32,7 @@ export interface LlmCompletionOptions {
 
 export interface LlmCompletionResult {
   content: string;
+  reasoningContent?: string;
   model: string;
   provider: ModelProvider;
   usage?: {
@@ -56,6 +57,7 @@ export function sanitizeSecretFromText(text: string, secret: string): string {
   return out
     .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer ***REDACTED***")
     .replace(/sk-[A-Za-z0-9_-]{8,}/g, "sk-***REDACTED***")
+    .replace(/nvapi-[A-Za-z0-9_-]{8,}/g, "nvapi-***REDACTED***")
     .replace(/AIza[A-Za-z0-9_-]{10,}/g, "AIza***REDACTED***");
 }
 
@@ -158,16 +160,23 @@ export class ModelClientService {
       }
 
       const data = JSON.parse(rawText) as {
-        choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>;
+        choices?: Array<{
+          message?: {
+            content?: string | Array<{ text?: string }> | null;
+            reasoning_content?: string | null;
+          };
+        }>;
         usage?: { prompt_tokens?: number; completion_tokens?: number };
       };
       const rawContent = data.choices?.[0]?.message?.content;
       const content = Array.isArray(rawContent)
         ? rawContent.map((p) => p.text ?? "").join("")
         : (rawContent ?? "");
+      const reasoningContent = data.choices?.[0]?.message?.reasoning_content ?? undefined;
 
       return {
         content,
+        ...(reasoningContent ? { reasoningContent } : {}),
         model: model.modelName,
         provider: model.provider,
         usage: data.usage

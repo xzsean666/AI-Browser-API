@@ -16,6 +16,7 @@ import { buildCreateTaskPayload, resolveAutoModelSummary } from "@/lib/ui-helper
 export { buildCreateTaskPayload };
 
 export interface TaskAdvancedState {
+  modelName: string;
   timeoutMs: number;
   maxSteps: number;
   verificationMode: VerificationMode | "";
@@ -25,6 +26,7 @@ export interface TaskAdvancedState {
 }
 
 export const DEFAULT_TASK_ADVANCED: TaskAdvancedState = {
+  modelName: "",
   timeoutMs: 120_000,
   maxSteps: 40,
   verificationMode: "",
@@ -46,6 +48,15 @@ export function TaskAdvancedFields({
         Advanced Execution &amp; Verification Options
       </summary>
       <div className="grid" style={{ marginTop: 10 }}>
+        <div>
+          <label className="muted">Model ID Override (optional)</label>
+          <input
+            className="input"
+            placeholder="e.g. nvidia/nemotron-3.5-lightning-30b-a3b"
+            value={value.modelName}
+            onChange={(e) => onChange({ ...value, modelName: e.target.value })}
+          />
+        </div>
         <div>
           <label className="muted">Timeout (ms)</label>
           <input

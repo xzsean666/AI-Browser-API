@@ -109,11 +109,11 @@ export function resolveAutoModelSummary(
     ? models.find((m) => m.id === profile.defaultModelId)
     : undefined;
   if (profileModel) {
-    return `Auto (Profile Key: ${profileModel.name} / ${profileModel.provider})`;
+    return `Auto (Profile Key: ${profileModel.name} — ${profileModel.provider}/${profileModel.modelName})`;
   }
   const globalDefault = models.find((m) => m.isDefault);
   if (globalDefault) {
-    return `Auto (Global Default: ${globalDefault.name} / ${globalDefault.provider})`;
+    return `Auto (Global Default: ${globalDefault.name} — ${globalDefault.provider}/${globalDefault.modelName})`;
   }
   return "Auto (No AI Key configured yet)";
 }
@@ -176,6 +176,7 @@ export interface TaskPayloadDraft {
   instruction: string;
   actionsJson: string;
   modelId: string;
+  modelName?: string;
   engineId: string;
   priority?: number;
   idempotencyKey?: string;
@@ -203,6 +204,7 @@ export function buildCreateTaskPayload(input: TaskPayloadDraft): CreateTaskInput
     tabStrategy: strategy,
     mode: input.mode,
     ...(input.modelId ? { model: input.modelId } : {}),
+    ...(input.modelName?.trim() ? { modelName: input.modelName.trim() } : {}),
     ...(input.engineId ? { engine: input.engineId } : {}),
     priority: Number.isFinite(input.priority) ? Number(input.priority) : 5,
     timeoutMs:

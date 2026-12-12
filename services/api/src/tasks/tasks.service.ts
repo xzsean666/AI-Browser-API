@@ -48,6 +48,7 @@ export class TasksService {
       mode: rec.mode,
       engine: rec.engineId,
       model: rec.modelName ?? rec.modelId,
+      modelId: rec.modelId,
       progress: rec.progress,
       currentStep: rec.currentStep,
       humanReason: rec.humanReason,
@@ -68,6 +69,7 @@ export class TasksService {
       tabId: rec.tabId,
       mode: rec.mode,
       model: rec.modelName ?? rec.modelId,
+      modelId: rec.modelId,
       engine: rec.engineId,
       summary: rec.summary,
       data: rec.data,
@@ -156,6 +158,15 @@ export class TasksService {
         "No AI API Key / model configured on task, bound profile, or global default for natural-language mode",
       );
     }
+    if (input.modelName && !modelRec) {
+      throw new AppHttpException(
+        400,
+        "MODEL_ERROR",
+        "modelName override requires a configured AI API Key on task, bound profile, or global default",
+      );
+    }
+
+    const effectiveModelName = input.modelName?.trim() || modelRec?.modelName || null;
 
     const performCreate = async (): Promise<TaskAcceptedResponse> => {
       if (input.idempotencyKey) {
@@ -180,7 +191,7 @@ export class TasksService {
         actions: input.actions ?? null,
         engineId: engine.id,
         modelId: modelRec?.id ?? null,
-        modelName: modelRec?.modelName ?? null,
+        modelName: effectiveModelName,
         verificationMode,
         extractionSchema: input.extractionSchema ?? null,
         sensitiveActions: input.sensitiveActions ?? [],

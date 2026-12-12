@@ -28,11 +28,18 @@
 5. **E2E、安全测试与文档同步（`TASK-045`）**：
    - 更新 `tests/e2e/integration-flows.spec.ts`、`docs/api.md`、`docs/deployment.md`、`README.md` 与 `docs/AI/{ARCHITECTURE,DECISIONS,GOAL,TASK_INDEX,SESSION_STATE}.md`（新增 `ADR-014`、`ADR-015`）。
 
+6. **同 API Key 多模型分组升级与真实环境 E2E 验证（2026-12-12 增量交付）**：
+   - `CreateModelSchema` 与 `ModelsService` 支持通过 `sourceModelId` 复用已有分组的加密 API Key 创建多个不同模型分组，并通过 `CryptoService.fingerprintSecret()` 输出不可逆 `keyFingerprint` 标识同源密钥；`getRawModelRecord()` 扩展匹配 `id` / `name` / `modelName`。
+   - `CreateTaskSchema`、`TasksService` 与 `KvdbTaskWorker` 支持按任务临时覆盖 `modelName`，并在状态/结果 DTO 返回 `modelId`。
+   - 针对推理模型与纯文本模型完成真实环境适配：`testModelConnectivity` 提升至 `maxTokens: 512`、`ResultAnalyzerService` 提升至 `maxTokens: 4096` 并在遇到 HTTP 400 多模态不支持错误时自动回退纯文本重试；`browser-use-worker` `AgentRunner` 在遇到多模态不支持错误时自动回退 `use_vision=False` 重试，并补充 REPL 内置辅助函数指引。
+   - Web `/models` 新增复用已有密钥下拉框与行内 `Add Model (Same Key)` 快捷克隆按钮、`Key #...` 指纹标识；`TaskAdvancedFields` 新增可选 `Model ID Override`。
+   - 创建被 `.gitignore` 忽略的 `.env.e2e.local`（包含 NVIDIA NIM 与 `nvidia/nemotron-3.5-lightning-30b-a3b`），新增真实环境全链路测试 `tests/e2e/real-llm-flow.spec.ts` 与文档 [`docs/real-e2e-testing.md`](../real-e2e-testing.md)。
+
 ## 修改过的文件
-- 契约与服务：`packages/contracts/src/schemas.ts`、`services/api/src/{app.module,common/api-auth.guard,health/health.controller,kvdb/schemas,kvdb/kvdb.service,chromes/chromes.service,chromes/chromes.controller,browser-manager/browser-manager.client,engines/engines.service,tasks/tasks.service,tasks/kvdb-task.worker,verifier/result-analyzer.service,templates/templates.service,templates/templates.controller}.ts`
+- 契约与服务：`packages/contracts/src/schemas.ts`、`pnpm-workspace.yaml`、`services/api/src/{common/crypto.service,kvdb/schemas,models/model-client.service,models/models.service,tasks/tasks.service,tasks/kvdb-task.worker,verifier/result-analyzer.service}.ts`
 - 引擎与容器管理：`services/browser-manager/src/{docker-client,chrome-lifecycle,profile-volumes,routes/chromes}.ts`、`services/playwright-worker/src/cdp-runner.ts`、`services/browser-use-worker/app/{schemas,agent_runner}.py`
-- Web 与编排：`docker-compose.yml`、`services/web/src/{lib/api-client.ts,lib/ui-helpers.ts,components/VncViewer.tsx,components/PromptTemplateBar.tsx,components/TaskSubmitForm.tsx,app/chromes/[id]/page.tsx,app/templates/page.tsx}`
-- 测试与文档：`packages/contracts/tests/schemas.spec.ts`、`services/api/test/*`、`services/browser-manager/test/*`、`services/playwright-worker/test/server.spec.ts`、`services/browser-use-worker/tests/test_agent_runner.py`、`services/web/test/*`、`tests/e2e/integration-flows.spec.ts`、`README.md`、`docs/{api,deployment}.md`、`docs/AI/{ARCHITECTURE,DECISIONS,GOAL,TASK_INDEX,SESSION_STATE}.md`、`docs/AI/tasks/TASK-036.md` ~ `TASK-045.md`
+- Web 与编排：`docker-compose.yml`、`services/web/src/{lib/api-client.ts,lib/ui-helpers.ts,components/VncViewer.tsx,components/PromptTemplateBar.tsx,components/TaskSubmitForm.tsx,app/models/page.tsx,app/chromes/[id]/page.tsx,app/templates/page.tsx}`
+- 测试与文档：`packages/contracts/tests/schemas.spec.ts`、`services/api/test/*`、`services/browser-manager/test/*`、`services/playwright-worker/test/server.spec.ts`、`services/browser-use-worker/tests/test_agent_runner.py`、`services/web/test/*`、`tests/e2e/{integration-flows,real-llm-flow}.spec.ts`、`README.md`、`docs/{api,deployment,real-e2e-testing}.md`、`docs/AI/{ARCHITECTURE,DECISIONS,GOAL,TASK_INDEX,SESSION_STATE}.md`、`docs/AI/tasks/TASK-036.md` ~ `TASK-045.md`
 
 ## 已运行的验证命令及结果
 - `pnpm build` / `pnpm lint` / `pnpm -r --if-present typecheck` / `pnpm test`：全部通过（`contracts` 7/7、`api` 33/33、`browser-manager` 9/9、`playwright-worker` 3/3、`web` 8/8）

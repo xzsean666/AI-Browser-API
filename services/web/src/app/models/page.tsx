@@ -14,6 +14,7 @@ export default function ModelsPage() {
   const [models, setModels] = useState<ModelDto[]>([]);
   const [profiles, setProfiles] = useState<ProfileDto[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [sourceModelId, setSourceModelId] = useState("");
   const [name, setName] = useState("");
   const [provider, setProvider] = useState<ModelProvider>("openai");
   const [modelName, setModelName] = useState("");
@@ -55,6 +56,7 @@ export default function ModelsPage() {
 
   function resetForm() {
     setEditingId(null);
+    setSourceModelId("");
     setName("");
     setProvider("openai");
     setModelName("");
@@ -64,8 +66,32 @@ export default function ModelsPage() {
     setIsDefault(false);
   }
 
+  function handleSourceModelChange(nextSourceId: string) {
+    setSourceModelId(nextSourceId);
+    if (!nextSourceId) return;
+    const src = models.find((m) => m.id === nextSourceId);
+    if (!src) return;
+    setProvider(src.provider);
+    setBaseUrl(src.baseUrl ?? getProviderPreset(src.provider).defaultBaseUrl);
+  }
+
+  function startCloneWithSameKey(m: ModelDto) {
+    setEditingId(null);
+    setSourceModelId(m.id);
+    setName("");
+    setProvider(m.provider);
+    setModelName("");
+    setBaseUrl(m.baseUrl ?? getProviderPreset(m.provider).defaultBaseUrl);
+    setApiKey("");
+    setNotes(m.notes ?? "");
+    setIsDefault(false);
+    setError(null);
+    setMessage(`Reusing encrypted API key from "${m.name}" (${m.apiKeyMasked}). Enter a new Group Alias and Model ID.`);
+  }
+
   function startEdit(m: ModelDto) {
     setEditingId(m.id);
+    setSourceModelId("");
     setName(m.name);
     setProvider(m.provider);
     setModelName(m.modelName);
@@ -93,12 +119,13 @@ export default function ModelsPage() {
           provider,
           modelName: modelName.trim(),
           ...(baseUrl.trim() ? { baseUrl: baseUrl.trim() } : {}),
-          apiKey: apiKey.trim(),
+          ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+          ...(!apiKey.trim() && sourceModelId ? { sourceModelId } : {}),
           ...(notes.trim() ? { notes: notes.trim() } : {}),
           isDefault,
           timeoutMs: 60_000,
         });
-        setMessage("AI API Key saved & encrypted.");
+        setMessage("AI Key & Model group saved & encrypted.");
       }
       resetForm();
       await load();
@@ -129,12 +156,36 @@ export default function ModelsPage() {
       <h1 style={{ marginTop: 0 }}>Unified AI API Keys &amp; Models</h1>
       <p className="muted">
         Manage official provider keys (OpenAI, DeepSeek, Gemini, Qwen, NVIDIA NIM) and custom OpenAI-compatible endpoints in one place.
-        All keys are encrypted at rest with AES-256-GCM, and can be assigned per Profile or overridden per task.
+        You can create multiple model groups sharing the same encrypted API key, bind any group to a Profile, or override per task.
       </p>
 
       <form className="card" onSubmit={handleSubmit}>
-        <h3 style={{ marginTop: 0 }}>{editingId ? `Edit AI Key (${editingId})` : "Add Official or Custom AI API Key"}</h3>
+        <h3 style={{ marginTop: 0 }}>
+          {editingId
+            ? `Edit AI Key / Model Group (${editingId})`
+            : sourceModelId
+              ? "Add Model Group (Reusing Stored API Key)"
+              : "Add AI API Key & Model Group"}
+        </h3>
         <div className="grid">
+          {!editingId && models.length > 0 && (
+            <div>
+              <label htmlFor="m-source" className="muted">Reuse Stored API Key (optional)</label>
+              <select
+                id="m-source"
+                className="select"
+                value={sourceModelId}
+                onChange={(e) => handleSourceModelChange(e.target.value)}
+              >
+                <option value="">Enter a new API Key</option>
+                {models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({m.provider} / {m.apiKeyMasked})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div>
             <label htmlFor="m-name" className="muted">Key / Model Alias</label>
             <input
@@ -196,16 +247,27 @@ export default function ModelsPage() {
           </div>
           <div>
             <label htmlFor="m-key" className="muted">
-              API Key {editingId ? "(leave blank to keep existing)" : "(required)"}
+              API Key{" "}
+              {editingId
+                ? "(leave blank to keep existing)"
+                : sourceModelId
+                  ? "(optional — reusing selected encrypted key)"
+                  : "(required)"}
             </label>
             <input
               id="m-key"
               type="password"
               className="input"
-              placeholder={editingId ? "Leave empty to keep stored key" : activePreset.keyPlaceholder}
+              placeholder={
+                editingId
+                  ? "Leave empty to keep stored key"
+                  : sourceModelId
+                    ? "Leave empty to reuse selected key"
+                    : activePreset.keyPlaceholder
+              }
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
-              required={!editingId}
+              required={!editingId && !sourceModelId}
             />
           </div>
           <div>
@@ -277,7 +339,14 @@ export default function ModelsPage() {
                         {m.baseUrl ?? getProviderPreset(m.provider).defaultBaseUrl}
                       </div>
                     </td>
-                    <td><code>{m.apiKeyMasked}</code></td>
+                    <td>
+                      <div><code>{m.apiKeyMasked}</code></div>
+                      {m.keyFingerprint && (
+                        <div className="muted" style={{ fontSize: 11 }}>
+                          Key #{m.keyFingerprint.slice(0, 8)}
+                        </div>
+                      )}
+                    </td>
                     <td>
                       {boundProfiles.length === 0 ? (
                         <span className="muted">None</span>
@@ -320,6 +389,9 @@ export default function ModelsPage() {
                         )}
                         <button type="button" className="btn secondary" onClick={() => startEdit(m)}>
                           Edit
+                        </button>
+                        <button type="button" className="btn secondary" onClick={() => startCloneWithSameKey(m)}>
+                          Add Model (Same Key)
                         </button>
                         <button
                           type="button"

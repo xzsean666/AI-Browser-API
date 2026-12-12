@@ -69,6 +69,26 @@ describe("ModelsService", () => {
       });
       expect(nv.provider).toBe("nvidia");
       expect(nv.notes).toBe("Official NVIDIA NIM key");
+      expect(nv.keyFingerprint).toBeTruthy();
+
+      // Create a second model group reusing the exact same encrypted API key via sourceModelId
+      const nv30b = await service.createModel({
+        name: "nvidia-nemotron-30b",
+        provider: "nvidia",
+        modelName: "nvidia/nemotron-3.5-lightning-30b-a3b",
+        sourceModelId: nv.id,
+        isDefault: false,
+        timeoutMs: 60000,
+      });
+      expect(nv30b.apiKeyMasked).toBe(nv.apiKeyMasked);
+      expect(nv30b.keyFingerprint).toBe(nv.keyFingerprint);
+      const rawNv = await service.getRawModelRecord(nv.id);
+      const rawNv30b = await service.getRawModelRecord("nvidia/nemotron-3.5-lightning-30b-a3b");
+      expect(rawNv30b?.id).toBe(nv30b.id);
+      expect(rawNv30b?.apiKeyIv).not.toBe(rawNv?.apiKeyIv);
+      expect(service.decryptApiKey(rawNv30b!)).toBe("nvapi-test-1234567890");
+
+      await service.deleteModel(nv30b.id);
 
       await kvdb.profiles.set(
         "prof_nv",

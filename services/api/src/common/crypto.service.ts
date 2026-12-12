@@ -91,4 +91,9 @@ export class CryptoService {
   maskSecret(secret: string): string {
     return maskSecret(secret);
   }
+
+  /** Non-reversible keyed HMAC prefix identifying identical API keys across model groups. */
+  fingerprintSecret(secret: string): string {
+    return crypto.createHmac("sha256", this.key).update(secret.trim()).digest("hex").slice(0, 12);
+  }
 }

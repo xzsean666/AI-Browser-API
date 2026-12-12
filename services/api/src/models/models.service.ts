@@ -30,6 +30,7 @@ export class ModelsService {
       modelName: record.modelName,
       baseUrl: record.baseUrl,
       apiKeyMasked: record.apiKeyMasked,
+      keyFingerprint: record.keyFingerprint ?? null,
       isDefault: record.isDefault,
       timeoutMs: record.timeoutMs,
       notes: record.notes ?? null,
@@ -61,7 +62,17 @@ export class ModelsService {
       const byId = await this.kvdb.models.get(idOrName);
       if (byId) return byId;
       const byName = await this.kvdb.models.getBy("name", idOrName);
-      return byName?.value ?? null;
+      if (byName) return byName.value;
+
+      // Fallback: match by concrete modelName (preferring global default when multiple groups share a modelName)
+      const all = await this.kvdb.models.findRecords({
+        sort: [{ path: "createdAtMs", direction: "asc" }],
+      });
+      const matches = all.filter((r) => r.value.modelName === idOrName);
+      if (matches.length > 0) {
+        return (matches.find((r) => r.value.isDefault) ?? matches[0])!.value;
+      }
+      return null;
     }
     const defaults = await this.kvdb.models.findRecords({
       where: { isDefault: true },
@@ -89,7 +100,27 @@ export class ModelsService {
       throw new AppHttpException(409, "VALIDATION_ERROR", `Model name '${input.name}' already exists`);
     }
 
-    const encrypted = this.cryptoService.encryptSecret(input.apiKey);
+    let resolvedApiKey = input.apiKey?.trim() ?? "";
+    let inheritedBaseUrl: string | null | undefined = undefined;
+    if (!resolvedApiKey && input.sourceModelId) {
+      const sourceRec = await this.kvdb.models.get(input.sourceModelId);
+      if (!sourceRec) {
+        throw new AppHttpException(
+          404,
+          "ELEMENT_NOT_FOUND",
+          `Source model '${input.sourceModelId}' not found`,
+        );
+      }
+      resolvedApiKey = this.decryptApiKey(sourceRec);
+      if (input.baseUrl === undefined && sourceRec.provider === input.provider) {
+        inheritedBaseUrl = sourceRec.baseUrl;
+      }
+    }
+    if (!resolvedApiKey) {
+      throw new AppHttpException(400, "VALIDATION_ERROR", "Either apiKey or sourceModelId is required");
+    }
+
+    const encrypted = this.cryptoService.encryptSecret(resolvedApiKey);
     const now = new Date().toISOString();
     const nowMs = Date.now();
 
@@ -98,11 +129,12 @@ export class ModelsService {
       name: input.name,
       provider: input.provider,
       modelName: input.modelName,
-      baseUrl: input.baseUrl ?? null,
+      baseUrl: input.baseUrl ?? inheritedBaseUrl ?? null,
       apiKeyEncrypted: encrypted.ciphertext,
       apiKeyIv: encrypted.iv,
       apiKeyTag: encrypted.tag,
-      apiKeyMasked: this.cryptoService.maskSecret(input.apiKey),
+      apiKeyMasked: this.cryptoService.maskSecret(resolvedApiKey),
+      keyFingerprint: this.cryptoService.fingerprintSecret(resolvedApiKey),
       isDefault: Boolean(input.isDefault),
       timeoutMs: input.timeoutMs ?? 60_000,
       notes: input.notes ?? null,
@@ -148,6 +180,7 @@ export class ModelsService {
     let apiKeyIv = existing.apiKeyIv;
     let apiKeyTag = existing.apiKeyTag;
     let apiKeyMasked = existing.apiKeyMasked;
+    let keyFingerprint = existing.keyFingerprint ?? null;
 
     if (input.apiKey !== undefined) {
       const encrypted = this.cryptoService.encryptSecret(input.apiKey);
@@ -155,6 +188,7 @@ export class ModelsService {
       apiKeyIv = encrypted.iv;
       apiKeyTag = encrypted.tag;
       apiKeyMasked = this.cryptoService.maskSecret(input.apiKey);
+      keyFingerprint = this.cryptoService.fingerprintSecret(input.apiKey);
     }
 
     const now = new Date().toISOString();
@@ -168,6 +202,7 @@ export class ModelsService {
       apiKeyIv,
       apiKeyTag,
       apiKeyMasked,
+      keyFingerprint,
       isDefault: input.isDefault !== undefined ? input.isDefault : existing.isDefault,
       timeoutMs: input.timeoutMs ?? existing.timeoutMs,
       notes: input.notes !== undefined ? input.notes : (existing.notes ?? null),
@@ -270,13 +305,14 @@ export class ModelsService {
           modelName: rec.value.modelName,
           baseUrl: rec.value.baseUrl,
           apiKey,
-          timeoutMs: Math.min(rec.value.timeoutMs, 15_000),
+          timeoutMs: Math.min(rec.value.timeoutMs, 25_000),
         },
         [{ role: "user", content: "Reply with OK" }],
-        { maxTokens: 8, temperature: 0 },
+        // Allow enough tokens for reasoning models (e.g. Nemotron / DeepSeek-R1) before final content
+        { maxTokens: 512, temperature: 0 },
       );
       ok = true;
-      message = reply.content.trim() || "OK";
+      message = reply.content.trim() || (reply.reasoningContent ? "OK (reasoning response)" : "OK");
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err);
       message = sanitizeSecretFromText(raw, apiKey);

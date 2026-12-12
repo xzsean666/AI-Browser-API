@@ -133,6 +133,12 @@ def _build_extend_system_message(request: EngineExecuteRequest) -> str:
     rules = [
         "You are attached to an already-running managed Chrome session via CDP.",
         (
+            "In the Python REPL, use built-in globals directly (goto_url, page_info, js, "
+            "click_at_xy, type_text) without importing nonexistent helper modules. "
+            "Note: js(expr) returns the expression's return value (do NOT use console.log); "
+            "e.g. js('document.body.innerText') or js('(() => { ...; return result; })()')."
+        ),
+        (
             "Never attempt to solve, bypass, or automate CAPTCHAs, "
             "'verify you are human' challenges, or MFA prompts."
         ),
@@ -239,6 +245,18 @@ def _inspect_cdp_metadata(cdp_ws_url: str, preferred_target_id: str | None) -> d
     }
 
 
+def _is_multimodal_error(text: str | None) -> bool:
+    if not text:
+        return False
+    lowered = text.lower()
+    return (
+        "multimodal" in lowered
+        or "image_url" in lowered
+        or "does not support image" in lowered
+        or "vision is not enabled" in lowered
+    )
+
+
 def _try_parse_json_data(
     text: str | None,
     structured_output: Any,
@@ -287,6 +305,7 @@ class AgentRunner:
         extend_system_message: str,
         workspace: str,
         output_model_schema: Any = None,
+        use_vision: bool | None = None,
     ) -> Any:
         kwargs: dict[str, Any] = {
             "task": task,
@@ -298,6 +317,8 @@ class AgentRunner:
         }
         if output_model_schema is not None:
             kwargs["output_model_schema"] = output_model_schema
+        if use_vision is not None:
+            kwargs["use_vision"] = use_vision
         return Agent(**kwargs)
 
     async def execute(
@@ -363,29 +384,66 @@ class AgentRunner:
             if request.tabStrategy == TabStrategy.TARGET and request.targetId:
                 browser._agent_tab = request.targetId
 
-            agent = self._agent_factory(
-                task=request.instruction,
-                llm=llm,
-                browser=browser,
-                extend_system_message=_build_extend_system_message(request),
-                workspace=str(workspace_dir),
-                output_model_schema=output_schema,
-            )
-
             timeout_s = max(1.0, float(request.limits.timeoutMs) / 1000.0)
-            run_task = asyncio.create_task(
-                agent.run(max_steps=request.limits.maxSteps, timeout=timeout_s)
-            )
+            extend_sys_msg = _build_extend_system_message(request)
 
-            async def _watch_cancel() -> None:
-                while not run_task.done():
-                    if is_cancelled(request.taskId):
-                        run_task.cancel()
-                        return
-                    await asyncio.sleep(0.1)
+            async def _run_agent(use_vision_override: bool | None = None) -> Any:
+                nonlocal agent, run_task, cancel_watcher
+                factory_kwargs: dict[str, Any] = {
+                    "task": request.instruction,
+                    "llm": llm,
+                    "browser": browser,
+                    "extend_system_message": extend_sys_msg,
+                    "workspace": str(workspace_dir),
+                    "output_model_schema": output_schema,
+                }
+                if use_vision_override is not None:
+                    factory_kwargs["use_vision"] = use_vision_override
+                agent = self._agent_factory(**factory_kwargs)
+                run_task = asyncio.create_task(
+                    agent.run(max_steps=request.limits.maxSteps, timeout=timeout_s)
+                )
 
-            cancel_watcher = asyncio.create_task(_watch_cancel())
-            history = await run_task
+                async def _watch_cancel() -> None:
+                    while not run_task.done():
+                        if is_cancelled(request.taskId):
+                            run_task.cancel()
+                            return
+                        await asyncio.sleep(0.1)
+
+                cancel_watcher = asyncio.create_task(_watch_cancel())
+                try:
+                    return await run_task
+                finally:
+                    if cancel_watcher is not None and not cancel_watcher.done():
+                        cancel_watcher.cancel()
+                        with contextlib.suppress(BaseException):
+                            await cancel_watcher
+                        cancel_watcher = None
+
+            try:
+                history = await _run_agent()
+            except Exception as first_exc:
+                if _is_multimodal_error(redact_secret(str(first_exc), secret)):
+                    if agent is not None and hasattr(agent, "close"):
+                        with contextlib.suppress(Exception):
+                            await agent.close()
+                        agent = None
+                    history = await _run_agent(use_vision_override=False)
+                else:
+                    raise
+
+            raw_error_check = getattr(history, "error", None)
+            if (
+                str(getattr(history, "status", "")).lower() == "error" or raw_error_check
+            ) and _is_multimodal_error(
+                redact_secret(str(raw_error_check or getattr(history, "text", "") or ""), secret)
+            ):
+                if agent is not None and hasattr(agent, "close"):
+                    with contextlib.suppress(Exception):
+                        await agent.close()
+                    agent = None
+                history = await _run_agent(use_vision_override=False)
 
             messages = getattr(history, "messages", []) or []
             exec_logs = _extract_logs_from_messages(messages)

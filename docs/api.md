@@ -129,7 +129,7 @@
 |---|---|
 | `GET /api/v1/models`（或 `/api/v1/ai-keys`） | 列出所有 AI API Key 与模型配置（仅返回 `apiKeyMasked`，绝不返回明文 `apiKey`） |
 | `GET /api/v1/models/:id`（或 `/api/v1/ai-keys/:id`） | 获取单个 AI API Key 脱敏详情 |
-| `POST /api/v1/models`（或 `/api/v1/ai-keys`） | 新增 AI API Key（Body: `{ id?, name, provider, modelName, baseUrl?, apiKey, isDefault?, timeoutMs?, notes? }`；`apiKey` 经 AES-256-GCM 加密存储） |
+| `POST /api/v1/models`（或 `/api/v1/ai-keys`） | 新增 AI API Key 与模型配置组（Body: `{ id?, name, provider, modelName, baseUrl?, apiKey?, sourceModelId?, isDefault?, timeoutMs?, notes? }`；传 `apiKey` 时经 AES-256-GCM 加密存储，传 `sourceModelId` 可安全复用已有分组的加密密钥创建不同模型分组，返回含 `keyFingerprint` 标识同源密钥） |
 | `PUT /api/v1/models/default`（或 `/api/v1/ai-keys/default`） | 设置全局默认 AI API Key（Body: `{ modelId }`） |
 | `PUT /api/v1/models/:id`（或 `/api/v1/ai-keys/:id`） | 更新配置或轮换 `apiKey`（传空或省略 `apiKey` 时保留原密钥） |
 | `DELETE /api/v1/models/:id`（或 `/api/v1/ai-keys/:id`） | 删除配置，并自动解绑引用该 Key 的 Profile `defaultModelId` |
@@ -157,7 +157,8 @@
 | `mode` | `"natural" \| "actions"`（必填） | `natural` 路由自然语言引擎；`actions` 路由 Playwright 引擎 |
 | `instruction` | `string`（`natural` 模式必填非空） | 自然语言任务目标 |
 | `actions` | `ActionDSL[]`（`actions` 模式必填非空） | 结构化动作指令列表（见 5.2） |
-| `model` / `modelId` | `string`（可选） | 显式指定 AI API Key ID 或名称；省略时依次回退至目标 Chrome 关联 Profile 的 `defaultModelId`、全局默认 Key |
+| `model` / `modelId` | `string`（可选） | 显式指定 AI Key/模型分组 ID、别名 `name` 或具体 `modelName`；省略时依次回退至目标 Chrome 关联 Profile 的 `defaultModelId`、全局默认配置 |
+| `modelName` | `string`（可选） | 在已解析的 AI Key 分组上临时覆盖本次任务使用的具体模型 ID（例如同一 API Key 切换不同模型） |
 | `engine` | `string`（可选） | 显式指定引擎 ID（例如 `"playwright"` / `"browser-use"`）；省略时取对应模式默认引擎 |
 | `verificationMode` | `"rule" \| "llm" \| "hybrid"` | `actions` 默认 `"rule"`；`natural` 默认 `"hybrid"` |
 | `extractionSchema` | `Record<string, unknown>`（可选） | 期望提取字段约束（用于抽取及规则/混合验证） |

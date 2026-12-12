@@ -68,8 +68,8 @@
 | `browser/chrome-base` | 持久化 Chrome 基础镜像（Chromium + Xvfb + Openbox + x11vnc + websockify + socat CDP 转发） |
 | `config/` | 静态引擎注册表种子配置 [`engines.yml`](config/engines.yml) |
 | `scripts/` | 基础设施合规校验 [`check-infra.sh`](scripts/check-infra.sh) 与安全门禁 [`security-check.sh`](scripts/security-check.sh) |
-| `tests/` | E2E 异步冒烟（`tests/e2e/smoke.spec.ts`）、全链路集成（`tests/e2e/integration-flows.spec.ts`）与运行时安全穿透套件（`tests/security/audit.spec.ts`） |
-| `docs/` | [API 参考手册](docs/api.md)、[部署与运维指南](docs/deployment.md)、[架构设计](docs/AI/ARCHITECTURE.md) 与 [V1 审计报告](docs/AI/AUDIT_REPORT.md) |
+| `tests/` | E2E 异步冒烟（`tests/e2e/smoke.spec.ts`）、全链路集成（`tests/e2e/integration-flows.spec.ts`）、真实 LLM 全链路（`tests/e2e/real-llm-flow.spec.ts`）与运行时安全穿透套件（`tests/security/audit.spec.ts`） |
+| `docs/` | [API 参考手册](docs/api.md)、[部署与运维指南](docs/deployment.md)、[真实环境 E2E 测试指南](docs/real-e2e-testing.md)、[架构设计](docs/AI/ARCHITECTURE.md) 与 [V1 审计报告](docs/AI/AUDIT_REPORT.md) |
 
 ---
 
@@ -128,9 +128,10 @@ cd services/browser-use-worker
 .venv/bin/python -m pytest tests/
 cd ../..
 
-# 运行针对运行中 Docker Compose 栈的 E2E 冒烟、全链路集成与运行时安全穿透测试
+# 运行针对运行中 Docker Compose 栈的 E2E 冒烟、全链路集成、真实 LLM 全链路与运行时安全穿透测试
 pnpm test:e2e smoke.spec.ts
 pnpm test:e2e integration-flows.spec.ts
+pnpm test:e2e real-llm-flow.spec.ts
 pnpm test:security
 ```
 
@@ -140,6 +141,7 @@ pnpm test:security
 
 - [`docs/api.md`](docs/api.md) — 完整 HTTP / SSE / WebSocket 接口规范、Action DSL 与状态机说明
 - [`docs/deployment.md`](docs/deployment.md) — 环境变量、密钥生成、HTTPS/WSS 反向代理、PostgreSQL 与新增引擎扩展指南
+- [`docs/real-e2e-testing.md`](docs/real-e2e-testing.md) — 基于真实 LLM（NVIDIA NIM 等）与 `.env.e2e.local` 的全流程端到端测试及同 Key 多模型分组指南
 - [`docs/AI/AUDIT_REPORT.md`](docs/AI/AUDIT_REPORT.md) — V1 运行时安全与代码/依赖审计报告（Go/No-Go 结论）
 - [`docs/AI/ARCHITECTURE.md`](docs/AI/ARCHITECTURE.md) & [`docs/AI/DECISIONS.md`](docs/AI/DECISIONS.md) — 架构设计与核心技术决策（`ADR-001` ~ `ADR-015`）
 - [`docs/AI/TASK_INDEX.md`](docs/AI/TASK_INDEX.md) — 全部 45 个里程碑任务交付索引

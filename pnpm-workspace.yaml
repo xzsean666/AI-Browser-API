@@ -7,6 +7,7 @@ allowBuilds:
   esbuild: true
   kvdb-sdk: true
   'kvdb-sdk@https://codeload.github.com/xzsean666/kvdb-nodejs/tar.gz/8607720f0182849214c72c9f1a91c63e0c069b1b': true
+  'kvdb-sdk@git+https://github.com/xzsean666/kvdb-nodejs.git#8607720f0182849214c72c9f1a91c63e0c069b1b': true
   protobufjs: false
   ssh2: false
 

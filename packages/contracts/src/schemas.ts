@@ -265,17 +265,28 @@ export type VncSessionResponse = z.infer<typeof VncSessionResponseSchema>;
 // Model & Engine DTOs
 // ============================================================================
 
-export const CreateModelSchema = z.object({
-  id: SafeIdentifierSchema.optional(),
-  name: z.string().trim().min(1).max(120),
-  provider: ModelProviderSchema,
-  modelName: z.string().trim().min(1).max(200),
-  baseUrl: z.string().url().optional(),
-  apiKey: z.string().min(1),
-  isDefault: z.boolean().optional().default(false),
-  timeoutMs: z.number().int().min(1000).max(300000).optional().default(60000),
-  notes: z.string().max(500).optional(),
-});
+export const CreateModelSchema = z
+  .object({
+    id: SafeIdentifierSchema.optional(),
+    name: z.string().trim().min(1).max(120),
+    provider: ModelProviderSchema,
+    modelName: z.string().trim().min(1).max(200),
+    baseUrl: z.string().url().optional(),
+    apiKey: z.string().min(1).optional(),
+    sourceModelId: z.string().min(1).optional(),
+    isDefault: z.boolean().optional().default(false),
+    timeoutMs: z.number().int().min(1000).max(300000).optional().default(60000),
+    notes: z.string().max(500).optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (!val.apiKey && !val.sourceModelId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["apiKey"],
+        message: "Either apiKey or sourceModelId must be provided",
+      });
+    }
+  });
 export type CreateModelInput = z.input<typeof CreateModelSchema>;
 
 export const UpdateModelSchema = z.object({
@@ -302,6 +313,7 @@ export const ModelDtoSchema = z.object({
   modelName: z.string(),
   baseUrl: z.string().nullable(),
   apiKeyMasked: z.string(),
+  keyFingerprint: z.string().nullable().optional(),
   isDefault: z.boolean(),
   timeoutMs: z.number().int(),
   notes: z.string().nullable().optional(),
@@ -366,6 +378,7 @@ export const CreateTaskSchema = z
     actions: z.array(ActionDSLSchema).optional(),
     model: z.string().min(1).optional(),
     modelId: z.string().min(1).optional(),
+    modelName: z.string().trim().min(1).max(200).optional(),
     engine: z.string().min(1).optional(),
     verificationMode: VerificationModeSchema.optional(),
     extractionSchema: z.record(z.unknown()).optional(),
@@ -418,6 +431,7 @@ export const TaskStatusDtoSchema = z.object({
   mode: EngineModeSchema,
   engine: z.string(),
   model: z.string().nullable(),
+  modelId: z.string().nullable().optional(),
   progress: z.number().min(0).max(100).optional(),
   currentStep: z.string().nullable().optional(),
   humanReason: HumanReasonSchema.nullable().optional(),
@@ -483,6 +497,7 @@ export const UnifiedTaskResultSchema = z.object({
   tabId: z.string().nullable(),
   mode: EngineModeSchema,
   model: z.string().nullable(),
+  modelId: z.string().nullable().optional(),
   engine: z.string(),
   summary: z.string().nullable(),
   data: z.union([z.record(z.unknown()), z.array(z.unknown()), z.string()]).nullable(),

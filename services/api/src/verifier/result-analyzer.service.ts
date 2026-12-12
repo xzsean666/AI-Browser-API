@@ -215,7 +215,9 @@ export class ResultAnalyzerService {
       `Final URL: ${engineResponse.finalUrl ?? "unknown"}`,
       `Page Title: ${engineResponse.pageTitle ?? "unknown"}`,
       `Engine Summary: ${engineResponse.summary ?? ""}`,
-      `Extracted Data: ${JSON.stringify(engineResponse.data ?? null)}`,
+      ...(engineResponse.data != null || extractionSchema
+        ? [`Extracted Data: ${JSON.stringify(engineResponse.data ?? null)}`]
+        : []),
       `Page Text Snippet: ${(engineResponse.pageTextSnippet ?? "").slice(0, 1500)}`,
       'Respond strictly with JSON: {"passed": boolean, "confidence": number, "reason": string, "errorCode": string | null}',
     ].join("\n");
@@ -232,18 +234,39 @@ export class ResultAnalyzerService {
       : promptText;
 
     try {
-      const reply = await client.chatCompletion(
-        model,
-        [
-          {
-            role: "system",
-            content:
-              "You are a strict QA verifier. Never assume success if the page shows errors, login walls, or missing target data.",
-          },
-          { role: "user", content: userContent },
-        ],
-        { maxTokens: 300, temperature: 0, responseFormatJson: true },
-      );
+      const verifierMessages = [
+        {
+          role: "system" as const,
+          content:
+            "You are a strict QA verifier. Never assume success if the page shows errors, login walls, or missing target data.",
+        },
+        { role: "user" as const, content: userContent },
+      ];
+      let reply;
+      try {
+        reply = await client.chatCompletion(model, verifierMessages, {
+          maxTokens: 4096,
+          temperature: 0,
+          responseFormatJson: true,
+        });
+      } catch (multimodalErr) {
+        // Fallback to text-only verification if a text-only LLM rejects image_url inputs
+        const msg = multimodalErr instanceof Error ? multimodalErr.message.toLowerCase() : "";
+        const isMultimodalUnsupported =
+          Array.isArray(userContent) &&
+          (msg.includes("multimodal") ||
+            msg.includes("image") ||
+            msg.includes("vision") ||
+            msg.includes("http 400"));
+        if (!isMultimodalUnsupported) {
+          throw multimodalErr;
+        }
+        reply = await client.chatCompletion(
+          model,
+          [verifierMessages[0]!, { role: "user", content: promptText }],
+          { maxTokens: 4096, temperature: 0, responseFormatJson: true },
+        );
+      }
 
       const parsed = parseLlmVerificationJson(reply.content);
       if (!parsed || typeof parsed.passed !== "boolean") {

@@ -112,4 +112,48 @@ describe("ResultAnalyzerService", () => {
     expect(strictFail.finalStatus).toBe("failed");
     expect(strictFail.verification.degraded).toBe(true);
   });
+
+  it("retries text-only when a text-only LLM rejects multimodal screenshot input", async () => {
+    const chatMock = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Provider nvidia returned HTTP 400: multimodal processing is not enabled"))
+      .mockResolvedValueOnce({
+        content: '{"passed": true, "confidence": 0.92, "reason": "Text verification passed", "errorCode": null}',
+      });
+    const analyzer = new ResultAnalyzerService({ chatCompletion: chatMock } as unknown as ModelClientService);
+
+    const out = await analyzer.analyze({
+      verificationMode: "hybrid",
+      strictVerification: true,
+      instruction: "Verify page title",
+      engineResponse: {
+        taskId: "t_mm",
+        executionStatus: "completed",
+        finalUrl: "https://example.com",
+        pageTitle: "Example",
+        pageTextSnippet: "Example Domain",
+        httpStatus: 200,
+        artifacts: [
+          {
+            type: "screenshot",
+            mimeType: "image/png",
+            filename: "s.png",
+            contentBase64: "iVBORw0KGgo=",
+          },
+        ],
+        executionLog: [],
+      },
+      model: {
+        id: "m_nv",
+        provider: "nvidia",
+        modelName: "nvidia/nemotron-3.5-lightning-30b-a3b",
+        apiKey: "nvapi-test",
+      },
+    });
+
+    expect(out.success).toBe(true);
+    expect(out.finalStatus).toBe("success");
+    expect(chatMock).toHaveBeenCalledTimes(2);
+    expect(typeof chatMock.mock.calls[1]?.[1]?.[1]?.content).toBe("string");
+  });
 });

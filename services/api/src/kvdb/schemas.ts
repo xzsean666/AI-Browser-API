@@ -108,6 +108,7 @@ export interface ModelRecordValue {
   apiKeyIv: string;
   apiKeyTag: string;
   apiKeyMasked: string;
+  keyFingerprint?: string | null;
   isDefault: boolean;
   timeoutMs: number;
   notes?: string | null;
