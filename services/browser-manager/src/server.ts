@@ -12,6 +12,8 @@ export interface BrowserManagerServerDeps {
   cdpClient?: CdpClient;
   dataDir?: string;
   hostDataDir?: string;
+  chromeProxy?: string;
+  chromeProxyBypass?: string;
 }
 
 function constantTimeEquals(a: string, b: string): boolean {
@@ -29,7 +31,10 @@ export function buildBrowserManagerServer(deps: BrowserManagerServerDeps = {}): 
     hostDataDir: deps.hostDataDir,
   });
   const cdpClient = deps.cdpClient ?? new CdpClient();
-  const chromeLifecycle = new ChromeLifecycleManager(dockerClient, profileVolumes, cdpClient);
+  const chromeLifecycle = new ChromeLifecycleManager(dockerClient, profileVolumes, cdpClient, {
+    chromeProxy: deps.chromeProxy,
+    chromeProxyBypass: deps.chromeProxyBypass,
+  });
 
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof ManagerError) {

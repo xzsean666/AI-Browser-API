@@ -188,6 +188,7 @@ export class ManagedDockerClient {
     image: string;
     labels: Record<string, string>;
     env?: string[];
+    extraHosts?: string[];
     binds: string[];
     shmSizeBytes: number;
     networkName: string;
@@ -214,6 +215,9 @@ export class ManagedDockerClient {
         },
       },
     };
+    if (options.extraHosts && options.extraHosts.length > 0) {
+      hostConfig.ExtraHosts = options.extraHosts;
+    }
     if (options.memoryBytes && options.memoryBytes > 0) {
       hostConfig.Memory = options.memoryBytes;
       hostConfig.MemorySwap = options.memoryBytes;

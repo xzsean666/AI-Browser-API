@@ -91,6 +91,8 @@ describe("ManagedDockerClient", () => {
       name: "ai-browser-chrome-chr_q",
       image: "ai-browser/chrome-base:dev",
       labels: { "ai-browser.chromeId": "chr_q" },
+      env: ["CHROME_PROXY=http://host.docker.internal:1080"],
+      extraHosts: ["host.docker.internal:host-gateway"],
       binds: ["/host/p:/data/profile"],
       shmSizeBytes: 2147483648,
       memoryBytes: 2147483648,
@@ -100,8 +102,11 @@ describe("ManagedDockerClient", () => {
     });
 
     const opts = createContainer.mock.calls[0]?.[0] as {
+      Env?: string[];
       HostConfig: Record<string, unknown>;
     };
+    expect(opts.Env).toEqual(["CHROME_PROXY=http://host.docker.internal:1080"]);
+    expect(opts.HostConfig.ExtraHosts).toEqual(["host.docker.internal:host-gateway"]);
     expect(opts.HostConfig.Memory).toBe(2147483648);
     expect(opts.HostConfig.MemorySwap).toBe(2147483648);
     expect(opts.HostConfig.NanoCpus).toBe(2000000000);

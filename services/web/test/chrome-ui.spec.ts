@@ -57,6 +57,14 @@ describe("Chrome & VNC UI Helpers", () => {
         "",
       ),
     ).toBe("ws://10.0.0.12:3001/ws/vnc/chr_1?ticket=tkt_abc");
+    expect(
+      buildVncWebSocketUrl(
+        "/ws/vnc/chr_1?ticket=tkt_abc",
+        { protocol: "http:", hostname: "192.168.1.50", port: "10300" },
+        "",
+        "10301",
+      ),
+    ).toBe("ws://192.168.1.50:10301/ws/vnc/chr_1?ticket=tkt_abc");
     expect(describeControlMode("human_takeover").badgeClass).toBe("err");
     expect(describeControlMode("paused_waiting_human").badgeClass).toBe("warn");
   });

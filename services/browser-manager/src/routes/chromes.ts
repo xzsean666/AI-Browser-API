@@ -1,6 +1,10 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { BrowserTypeSchema, SafeIdentifierSchema } from "@ai-browser/contracts";
+import {
+  BrowserTypeSchema,
+  ChromeWindowRequestSchema,
+  SafeIdentifierSchema,
+} from "@ai-browser/contracts";
 import type { CdpClient } from "../cdp-client";
 import { type ChromeLifecycleManager, chromeContainerName, validateChromeId } from "../chrome-lifecycle";
 import { ManagerError } from "../docker-client";
@@ -107,6 +111,19 @@ export function registerChromeRoutes(
       return cdpClient.closeTab(chromeContainerName(safeId), 9222, req.params.tabId);
     },
   );
+
+  app.post<{ Params: { id: string } }>("/internal/chromes/:id/window", async (req) => {
+    const safeId = validateChromeId(req.params.id);
+    const parsed = ChromeWindowRequestSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      throw new ManagerError(
+        400,
+        "VALIDATION_ERROR",
+        parsed.error.issues[0]?.message ?? "Invalid window action payload",
+      );
+    }
+    return cdpClient.setWindowState(chromeContainerName(safeId), 9222, parsed.data.action);
+  });
 
   app.get<{ Params: { id: string }; Querystring: { browserType?: string } }>(
     "/internal/chromes/:id/downloads",

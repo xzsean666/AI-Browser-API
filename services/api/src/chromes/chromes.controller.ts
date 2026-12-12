@@ -1,9 +1,12 @@
 import { Body, Controller, Delete, Get, Inject, Param, Post, Query, Req, Res } from "@nestjs/common";
 import {
+  ChromeWindowRequestSchema,
   CreateChromeSchema,
   CreateTabSchema,
   type ChromeDownloadFile,
   type ChromeDto,
+  type ChromeWindowRequest,
+  type ChromeWindowResponse,
   type CreateChromeInput,
   type CreateTabInput,
   type TabDto,
@@ -91,6 +94,19 @@ export class ChromesController {
     @Param("tabId") tabId: string,
   ): Promise<{ closed: true; tabId: string }> {
     return this.chromesService.closeTab(id, tabId);
+  }
+
+  @Post(":id/window")
+  setWindowState(
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(ChromeWindowRequestSchema)) body: ChromeWindowRequest,
+    @Req() req?: { clientActor?: string },
+  ): Promise<ChromeWindowResponse> {
+    return this.chromesService.setWindowState(
+      id,
+      body?.action ?? "maximize",
+      req?.clientActor ?? "admin",
+    );
   }
 
   @Get(":id/downloads")

@@ -271,6 +271,20 @@ export const CreateTabSchema = z.object({
 });
 export type CreateTabInput = z.infer<typeof CreateTabSchema>;
 
+export const ChromeWindowActionSchema = z.enum(["maximize", "restore", "minimize"]);
+export type ChromeWindowAction = z.infer<typeof ChromeWindowActionSchema>;
+
+export const ChromeWindowRequestSchema = z.object({
+  action: ChromeWindowActionSchema.default("maximize"),
+});
+export type ChromeWindowRequest = z.input<typeof ChromeWindowRequestSchema>;
+
+export const ChromeWindowResponseSchema = z.object({
+  windowId: z.number().int(),
+  windowState: z.string(),
+});
+export type ChromeWindowResponse = z.infer<typeof ChromeWindowResponseSchema>;
+
 export const VncSessionResponseSchema = z.object({
   ticket: z.string().min(1),
   wsPath: z.string().min(1),

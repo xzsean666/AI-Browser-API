@@ -1,6 +1,6 @@
 # AI Browser API — 部署与运维指南
 
-本文档覆盖环境变量规范、密钥生成、Docker Compose 单机（SQLite）与生产级（PostgreSQL + HTTPS/WSS 反向代理）部署方法、安全加固检查，以及后续版本扩展新引擎（如 Skyvern）的接入方式。
+本文档覆盖环境变量规范、密钥生成、Docker Compose 单机（SQLite）与生产级（PostgreSQL + HTTPS/WSS 反向代理）部署方法、安全加固检查，以及后续版本扩展新引擎（如 Skyvern）的接入方式。本机实际部署实例记录见 [`docs/deployment-details.md`](deployment-details.md)。
 
 ---
 
@@ -9,7 +9,7 @@
 | 变量名 | 默认值（`.env.example`） | 所属服务 | 说明 |
 |---|---|---|---|
 | `NODE_ENV` | `development` | `api`, `browser-manager`, `playwright-worker`, `web` | `api` 设为 `production` 时将严格拒绝使用示例默认占位密钥启动（除非显式设置 `ALLOW_INSECURE_DEFAULTS=true`） |
-| `API_PORT` | `3001` | `api` | 控制面 API 监听与宿主机映射端口 |
+| `API_PORT` | `3001` | `api` | 控制面 API 宿主机映射端口（容器内固定监听 `3001`） |
 | `WEB_PORT` | `3000` | `web` | Web 管理后台宿主机映射端口 |
 | `BROWSER_MANAGER_PORT` | `3002` | `browser-manager` | 内网服务端口（不对外暴露） |
 | `PLAYWRIGHT_WORKER_PORT` | `3003` | `playwright-worker` | 内网 Playwright 引擎端口 |
@@ -31,7 +31,7 @@
 | `PLAYWRIGHT_WORKER_URL` | `http://playwright-worker:3003` | `api` | Playwright Worker 地址 |
 | `BROWSER_USE_WORKER_URL` | `http://browser-use-worker:8000` | `api` | Browser Use Worker 地址 |
 | `API_INTERNAL_URL` | `http://api:3001` | `web` | Next.js BFF 转发请求至控制面的内网地址 |
-| `NEXT_PUBLIC_API_WS_URL` | `""`（空，自动识别） | `web` | 留空时：HTTPS 反代自动走同源 `wss://<host>/ws/vnc/...`，直连 `:3000` 自动走 `<hostname>:3001`；亦可显式设为 `same-origin` 或 `wss://api.example.com` |
+| `NEXT_PUBLIC_API_WS_URL` | `""`（空，自动识别） | `web` | 留空时：HTTPS 反代自动走同源 `wss://<host>/ws/vnc/...`，HTTP 访问自动走 `<当前hostname>:<API_PORT>`；亦可显式设为 `same-origin` 或 `wss://api.example.com` |
 | `DOCKER_HOST` | `tcp://docker-socket-proxy:2375` | `browser-manager` | 指向受限 Docker Socket Proxy |
 | `CHROME_BASE_IMAGE` | `ai-browser/chrome-base:dev` | `browser-manager` | 创建受管 Chrome 容器使用的基础镜像名 |
 | `CHROME_SHM_SIZE_BYTES` | `2147483648` | `browser-manager` | Chrome 容器 `/dev/shm` 大小（默认 2 GiB，防止页面崩溃） |
@@ -40,6 +40,8 @@
 | `CHROME_PIDS_LIMIT` | `512` | `browser-manager` | 单个 Chrome 容器最大进程数限制 |
 | `MAX_RUNNING_CHROMES` | `20` | `browser-manager` | 同时运行中的受管 Chrome 容器最大数量上限 |
 | `CHROME_BROWSERS_NETWORK` | `ai-browser-browsers` | `browser-manager` | 新建 Chrome 容器接入的隔离网络名称 |
+| `CHROME_PROXY` | `""`（空，不启用代理） | `browser-manager` | 可选受管浏览器出网代理（如 `http://host.docker.internal:1080`）；仅非空时自动注入 `ExtraHosts: ["host.docker.internal:host-gateway"]` 与 Chromium 代理策略 |
+| `CHROME_PROXY_BYPASS` | `localhost,127.0.0.1,::1` | `browser-manager` | 浏览器代理绕过列表（`CHROME_PROXY` 非空时生效） |
 | `ENGINES_CONFIG_PATH` | `./config/engines.yml` | `api` | 静态引擎注册种子文件路径（Compose 容器默认挂载至 `/app/config/engines.yml`） |
 | `TASK_WORKER_CONCURRENCY` | `4` | `api` | 异步任务消费者并发度（1–64） |
 | `ARTIFACT_TTL_MS` | `604800000` | `api` | 截图/快照产物 TTL（毫秒，默认 7 天） |

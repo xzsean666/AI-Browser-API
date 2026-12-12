@@ -121,6 +121,10 @@ describe("Browser Manager HTTP Routes & Lifecycle Security", () => {
       listTabs: vi.fn().mockResolvedValue([
         { id: "T1", targetId: "T1", title: "New Tab", url: "about:blank", type: "page" },
       ]),
+      setWindowState: vi.fn().mockResolvedValue({
+        windowId: 1001,
+        windowState: "maximized",
+      }),
       gracefulCloseBrowser: vi.fn().mockResolvedValue(undefined),
     };
 
@@ -130,6 +134,8 @@ describe("Browser Manager HTTP Routes & Lifecycle Security", () => {
       cdpClient: cdpMock as CdpClient,
       dataDir,
       hostDataDir: dataDir,
+      chromeProxy: "http://host.docker.internal:1080",
+      chromeProxyBypass: "localhost,127.0.0.1",
     });
 
     const health = await app.inject({ method: "GET", url: "/health" });
@@ -154,8 +160,20 @@ describe("Browser Manager HTTP Routes & Lifecycle Security", () => {
     expect(body.browserType).toBe("chrome");
 
     const createOpts = createContainerSpy.mock.calls[0]?.[0] as {
-      HostConfig: { Binds: string[]; NetworkMode: string; PortBindings?: unknown; ShmSize: number };
+      Env?: string[];
+      HostConfig: {
+        Binds: string[];
+        NetworkMode: string;
+        PortBindings?: unknown;
+        ShmSize: number;
+        ExtraHosts?: string[];
+      };
     };
+    expect(createOpts.Env).toEqual([
+      "CHROME_PROXY=http://host.docker.internal:1080",
+      "CHROME_PROXY_BYPASS=localhost,127.0.0.1",
+    ]);
+    expect(createOpts.HostConfig.ExtraHosts).toEqual(["host.docker.internal:host-gateway"]);
     expect(createOpts.HostConfig.NetworkMode).toBe("ai-browser-browsers");
     expect(createOpts.HostConfig.PortBindings).toBeUndefined();
     expect(createOpts.HostConfig.ShmSize).toBe(2 * 1024 * 1024 * 1024);
@@ -191,6 +209,16 @@ describe("Browser Manager HTTP Routes & Lifecycle Security", () => {
       headers: { "x-internal-token": "mgr-secret" },
     });
     expect(dlDelRes.statusCode).toBe(200);
+
+    const winRes = await app.inject({
+      method: "POST",
+      url: "/internal/chromes/chr_1/window",
+      headers: { "x-internal-token": "mgr-secret" },
+      payload: { action: "maximize" },
+    });
+    expect(winRes.statusCode).toBe(200);
+    expect(winRes.json()).toEqual({ windowId: 1001, windowState: "maximized" });
+    expect(cdpMock.setWindowState).toHaveBeenCalledWith("ai-browser-chrome-chr_1", 9222, "maximize");
 
     // Delete Chrome must NOT remove profile directory; empty downloads dir is cleaned up
     const delRes = await app.inject({

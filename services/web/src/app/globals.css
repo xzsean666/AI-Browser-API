@@ -828,7 +828,8 @@ pre {
 }
 
 .vnc-viewport {
-  min-height: 460px;
+  width: 100%;
+  height: clamp(460px, 56vh, 680px);
   background:
     radial-gradient(circle at 50% 45%, rgba(6, 182, 212, 0.06), transparent 65%),
     #04060b;
@@ -839,6 +840,15 @@ pre {
   justify-content: center;
   overflow: hidden;
   position: relative;
+}
+
+.card:fullscreen .vnc-viewport {
+  height: calc(100vh - 130px);
+}
+
+.vnc-screen {
+  width: 100%;
+  height: 100%;
 }
 
 .vnc-placeholder {

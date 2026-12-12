@@ -54,6 +54,8 @@ export interface ChromeLifecycleOptions {
   maxRunningChromes?: number;
   browsersNetwork?: string;
   cdpReadyTimeoutMs?: number;
+  chromeProxy?: string;
+  chromeProxyBypass?: string;
 }
 
 export class ChromeLifecycleManager {
@@ -65,6 +67,8 @@ export class ChromeLifecycleManager {
   private readonly maxRunningChromes: number;
   private readonly browsersNetwork: string;
   private readonly cdpReadyTimeoutMs: number;
+  private readonly chromeProxy: string;
+  private readonly chromeProxyBypass: string;
 
   constructor(
     private readonly dockerClient: ManagedDockerClient,
@@ -90,6 +94,12 @@ export class ChromeLifecycleManager {
     this.browsersNetwork =
       options.browsersNetwork ?? process.env.CHROME_BROWSERS_NETWORK ?? DEFAULT_BROWSERS_NETWORK;
     this.cdpReadyTimeoutMs = options.cdpReadyTimeoutMs ?? 25_000;
+    this.chromeProxy = (options.chromeProxy ?? process.env.CHROME_PROXY ?? "").trim();
+    this.chromeProxyBypass = (
+      options.chromeProxyBypass ??
+      process.env.CHROME_PROXY_BYPASS ??
+      "localhost,127.0.0.1,::1"
+    ).trim();
   }
 
   private async assertRunningQuota(excludeContainerName?: string): Promise<void> {
@@ -146,6 +156,13 @@ export class ChromeLifecycleManager {
       safeBrowserType,
     );
 
+    const proxyEnv = this.chromeProxy
+      ? [
+          `CHROME_PROXY=${this.chromeProxy}`,
+          `CHROME_PROXY_BYPASS=${this.chromeProxyBypass || "localhost,127.0.0.1,::1"}`,
+        ]
+      : undefined;
+
     const containerId = await this.dockerClient.createManagedContainer({
       name: containerName,
       image: this.baseImage,
@@ -155,6 +172,12 @@ export class ChromeLifecycleManager {
         "ai-browser.browserType": safeBrowserType,
         "ai-browser.kind": safeBrowserType,
       },
+      ...(proxyEnv
+        ? {
+            env: proxyEnv,
+            extraHosts: ["host.docker.internal:host-gateway"],
+          }
+        : {}),
       binds: [
         `${profileStorage.hostPath}:/data/profile`,
         `${downloadsStorage.hostPath}:/data/downloads`,

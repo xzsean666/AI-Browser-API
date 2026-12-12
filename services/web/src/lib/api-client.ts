@@ -3,6 +3,8 @@ import type {
   AuditLogDto,
   ChromeDownloadFile,
   ChromeDto,
+  ChromeWindowAction,
+  ChromeWindowResponse,
   CleanupTasksResponse,
   CreateChromeInput,
   CreateModelInput,
@@ -80,6 +82,7 @@ export interface HealthOverview {
 export interface AuthSessionStatus {
   authenticated: boolean;
   apiWsUrl?: string;
+  apiPort?: string;
 }
 
 /**
@@ -261,6 +264,19 @@ export class BrowserApiClient {
     return this.request<{ closed: boolean; tabId: string }>(
       `/api/backend/chromes/${encodeURIComponent(chromeId)}/tabs/${encodeURIComponent(tabId)}`,
       { method: "DELETE" },
+    );
+  }
+
+  setChromeWindowState(
+    chromeId: string,
+    action: ChromeWindowAction = "maximize",
+  ): Promise<ChromeWindowResponse> {
+    return this.request<ChromeWindowResponse>(
+      `/api/backend/chromes/${encodeURIComponent(chromeId)}/window`,
+      {
+        method: "POST",
+        body: JSON.stringify({ action }),
+      },
     );
   }
 

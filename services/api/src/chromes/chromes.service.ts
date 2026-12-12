@@ -6,6 +6,8 @@ import {
   type ChromeControlMode,
   type ChromeDownloadFile,
   type ChromeDto,
+  type ChromeWindowAction,
+  type ChromeWindowResponse,
   type CreateChromeInput,
   type CreateTabInput,
   type TabDto,
@@ -302,6 +304,20 @@ export class ChromesService {
       throw new AppHttpException(409, "CHROME_UNAVAILABLE", `Chrome '${id}' is not running`);
     }
     return this.browserManager.closeTab(id, tabId);
+  }
+
+  async setWindowState(
+    id: string,
+    action: ChromeWindowAction = "maximize",
+    actor = "admin",
+  ): Promise<ChromeWindowResponse> {
+    const chrome = await this.getChromeRecord(id);
+    if (chrome.status !== "running") {
+      throw new AppHttpException(409, "CHROME_UNAVAILABLE", `Chrome '${id}' is not running`);
+    }
+    const result = await this.browserManager.setChromeWindowState(id, action);
+    await this.kvdb.recordAuditLog(actor, "chrome.window", id, { action, windowState: result.windowState });
+    return result;
   }
 
   private assertSafeDownloadFilename(filename: string): string {

@@ -1,5 +1,10 @@
 import { Inject, Injectable, Optional } from "@nestjs/common";
-import type { ChromeDownloadFile, TabDto } from "@ai-browser/contracts";
+import type {
+  ChromeDownloadFile,
+  ChromeWindowAction,
+  ChromeWindowResponse,
+  TabDto,
+} from "@ai-browser/contracts";
 import type { ApiConfig } from "../app.module";
 import { AppHttpException } from "../common/http-exception.filter";
 
@@ -208,6 +213,20 @@ export class BrowserManagerClient {
     return this.request<{ closed: true; tabId: string }>(
       `/internal/chromes/${encodeURIComponent(chromeId)}/tabs/${encodeURIComponent(tabId)}`,
       { method: "DELETE" },
+      10_000,
+    );
+  }
+
+  async setChromeWindowState(
+    chromeId: string,
+    action: ChromeWindowAction = "maximize",
+  ): Promise<ChromeWindowResponse> {
+    return this.request<ChromeWindowResponse>(
+      `/internal/chromes/${encodeURIComponent(chromeId)}/window`,
+      {
+        method: "POST",
+        body: JSON.stringify({ action }),
+      },
       10_000,
     );
   }

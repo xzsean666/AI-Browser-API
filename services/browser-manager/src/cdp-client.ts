@@ -1,4 +1,8 @@
-import type { TabDto } from "@ai-browser/contracts";
+import type {
+  ChromeWindowAction,
+  ChromeWindowResponse,
+  TabDto,
+} from "@ai-browser/contracts";
 import { ManagerError } from "./docker-client";
 
 interface CdpVersionResponse {
@@ -131,6 +135,154 @@ export class CdpClient {
       );
     }
     return { closed: true, tabId: targetId };
+  }
+
+  private async callBrowserCdp<T = Record<string, unknown>>(
+    ws: WebSocket,
+    id: number,
+    method: string,
+    params: Record<string, unknown> = {},
+    timeoutMs = 5_000,
+  ): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        ws.removeEventListener("message", onMessage);
+        reject(new ManagerError(504, "CHROME_UNAVAILABLE", `CDP ${method} timed out`));
+      }, timeoutMs);
+
+      const onMessage = (event: MessageEvent) => {
+        try {
+          const msg = JSON.parse(String(event.data)) as {
+            id?: number;
+            result?: T;
+            error?: { message?: string };
+          };
+          if (msg.id !== id) return;
+          clearTimeout(timer);
+          ws.removeEventListener("message", onMessage);
+          if (msg.error) {
+            reject(
+              new ManagerError(
+                502,
+                "CHROME_UNAVAILABLE",
+                msg.error.message ?? `CDP ${method} failed`,
+              ),
+            );
+          } else {
+            resolve((msg.result ?? {}) as T);
+          }
+        } catch {
+          // Ignore malformed/unrelated CDP event frames
+        }
+      };
+
+      ws.addEventListener("message", onMessage);
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  /**
+   * Adjusts the active Chromium window state via CDP (`maximize`, `restore`, or `minimize`).
+   * Restores minimized/fullscreen windows to `normal` first to satisfy Chromium's state guard.
+   */
+  async setWindowState(
+    host: string,
+    port = 9222,
+    action: ChromeWindowAction = "maximize",
+  ): Promise<ChromeWindowResponse> {
+    if (typeof WebSocket === "undefined") {
+      throw new ManagerError(500, "CHROME_UNAVAILABLE", "WebSocket client unavailable in runtime");
+    }
+
+    const targetsRes = await this.fetchImpl(`http://${host}:${port}/json/list`, {
+      method: "GET",
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!targetsRes.ok) {
+      throw new ManagerError(
+        502,
+        "CHROME_UNAVAILABLE",
+        `CDP /json/list returned HTTP ${targetsRes.status}`,
+      );
+    }
+    const targets = (await targetsRes.json()) as CdpTarget[];
+    const pageTarget = targets.find((t) => t.type === "page") ?? targets[0];
+    if (!pageTarget?.id) {
+      throw new ManagerError(502, "CHROME_UNAVAILABLE", "No active Chrome target available");
+    }
+
+    const version = await this.getVersion(host, port);
+    const wsUrl = version.webSocketDebuggerUrl;
+    if (!wsUrl) {
+      throw new ManagerError(502, "CHROME_UNAVAILABLE", "CDP webSocketDebuggerUrl missing");
+    }
+
+    const ws = new WebSocket(wsUrl);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          reject(new ManagerError(504, "CHROME_UNAVAILABLE", "CDP WebSocket connection timed out"));
+        }, 5_000);
+        ws.addEventListener(
+          "open",
+          () => {
+            clearTimeout(timer);
+            resolve();
+          },
+          { once: true },
+        );
+        ws.addEventListener(
+          "error",
+          () => {
+            clearTimeout(timer);
+            reject(new ManagerError(502, "CHROME_UNAVAILABLE", "CDP WebSocket connection failed"));
+          },
+          { once: true },
+        );
+      });
+
+      let reqId = 1;
+      const win = await this.callBrowserCdp<{
+        windowId: number;
+        bounds?: { windowState?: string };
+      }>(ws, reqId++, "Browser.getWindowForTarget", { targetId: pageTarget.id });
+
+      const targetState =
+        action === "maximize" ? "maximized" : action === "minimize" ? "minimized" : "normal";
+      const currentState = win.bounds?.windowState ?? "normal";
+
+      if (
+        (currentState === "minimized" || currentState === "fullscreen") &&
+        targetState !== "normal"
+      ) {
+        await this.callBrowserCdp(ws, reqId++, "Browser.setWindowBounds", {
+          windowId: win.windowId,
+          bounds: { windowState: "normal" },
+        });
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+
+      await this.callBrowserCdp(ws, reqId++, "Browser.setWindowBounds", {
+        windowId: win.windowId,
+        bounds: { windowState: targetState },
+      });
+
+      const updated = await this.callBrowserCdp<{
+        windowId: number;
+        bounds?: { windowState?: string };
+      }>(ws, reqId++, "Browser.getWindowForTarget", { targetId: pageTarget.id });
+
+      return {
+        windowId: updated.windowId ?? win.windowId,
+        windowState: updated.bounds?.windowState ?? targetState,
+      };
+    } finally {
+      try {
+        ws.close();
+      } catch {
+        // ignore
+      }
+    }
   }
 
   /**

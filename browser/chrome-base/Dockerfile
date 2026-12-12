@@ -176,6 +176,11 @@ if __name__ == "__main__":
 PY
 RUN chmod +x /usr/local/bin/cdp-proxy.py
 
+# Remove Minimize (I) button from Openbox titlebar so operators cannot accidentally hide Chromium
+RUN if [ -f /etc/xdg/openbox/rc.xml ]; then \
+      sed -i 's|<titleLayout>NLIMC</titleLayout>|<titleLayout>NLMC</titleLayout>|' /etc/xdg/openbox/rc.xml; \
+    fi
+
 COPY supervisord.conf /etc/supervisor/conf.d/chrome-base.conf
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY healthcheck.sh /usr/local/bin/healthcheck.sh

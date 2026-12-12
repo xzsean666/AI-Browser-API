@@ -23,8 +23,13 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   const raw = req.cookies.get(SESSION_COOKIE_NAME)?.value;
   const token = unsealSessionToken(raw);
   const apiWsUrl = process.env.NEXT_PUBLIC_API_WS_URL?.trim();
+  const apiPort = process.env.API_PORT?.trim();
   return NextResponse.json(
-    apiWsUrl ? { authenticated: Boolean(token), apiWsUrl } : { authenticated: Boolean(token) },
+    {
+      authenticated: Boolean(token),
+      ...(apiWsUrl ? { apiWsUrl } : {}),
+      ...(apiPort ? { apiPort } : {}),
+    },
     { status: 200 },
   );
 }

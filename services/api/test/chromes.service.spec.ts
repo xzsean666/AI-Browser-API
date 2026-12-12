@@ -53,6 +53,7 @@ describe("ChromesService", () => {
           buffer: Buffer.from("id,amount\n1,100\n"),
         }),
         deleteDownloadFile: vi.fn().mockResolvedValue({ deleted: true, filename: "orders.csv" }),
+        setChromeWindowState: vi.fn().mockResolvedValue({ windowId: 1001, windowState: "maximized" }),
       } as unknown as BrowserManagerClient;
 
       const profiles = new ProfilesService(kvdb, bmMock);
@@ -129,10 +130,20 @@ describe("ChromesService", () => {
         filename: "orders.csv",
       });
 
+      // Window state control works when running and rejects 409 when stopped
+      await expect(chromes.setWindowState("chr_3", "maximize", "admin")).resolves.toEqual({
+        windowId: 1001,
+        windowState: "maximized",
+      });
+      expect(bmMock.setChromeWindowState).toHaveBeenCalledWith("chr_3", "maximize");
+
       // stopChrome and restartChrome reset ai_busy to idle while preserving human_takeover
       await chromes.setControlMode("chr_3", "ai_busy");
       const stoppedChr = await chromes.stopChrome("chr_3");
       expect(stoppedChr.controlMode).toBe("idle");
+      await expect(chromes.setWindowState("chr_3", "maximize", "admin")).rejects.toMatchObject({
+        status: 409,
+      });
 
       await chromes.setControlMode("chr_3", "ai_busy");
       const restartedChr = await chromes.restartChrome("chr_3");

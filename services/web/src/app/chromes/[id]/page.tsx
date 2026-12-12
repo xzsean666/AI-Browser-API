@@ -377,6 +377,7 @@ export default function ChromeDetailPage() {
           chromeId={chromeId}
           isRunning={chrome?.status === "running"}
           controlMode={chrome?.controlMode}
+          onActionComplete={load}
         />
 
         <div className="card">

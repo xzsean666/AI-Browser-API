@@ -94,6 +94,7 @@
 | `GET /api/v1/chromes/:id/tabs` | 列出运行中 Chrome 当前打开的页面标签（`TabDto[]`） | `200 OK` |
 | `POST /api/v1/chromes/:id/tabs` | 打开新标签页（Body: `{ url? }`） | `201 Created` |
 | `DELETE /api/v1/chromes/:id/tabs/:tabId` | 关闭指定 `tabId` 标签页 | `200 OK` |
+| `POST /api/v1/chromes/:id/window` | 控制运行中浏览器窗口状态（Body: `{ action: "maximize" \| "restore" \| "minimize" }`，可从最小化恢复并最大化） | `201 Created` |
 | `GET /api/v1/chromes/:id/downloads` | 列出该 Chrome 下载目录（`./data/browsers/<type>/downloads/<id>`）中的文件元数据 | `200 OK` |
 | `GET /api/v1/chromes/:id/downloads/:filename` | 安全流式下载指定文件（带 `Content-Disposition: attachment` 与路径穿越/符号链接拦截） | `200 OK` |
 | `DELETE /api/v1/chromes/:id/downloads/:filename` | 删除指定下载文件 | `200 OK` |

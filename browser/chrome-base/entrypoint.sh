@@ -25,5 +25,25 @@ fi
 rm -f /data/profile/SingletonLock /data/profile/SingletonSocket /data/profile/SingletonCookie
 rm -f /tmp/.X99-lock /tmp/.X11-unix/X99
 
+# Configure Chromium managed proxy policy only when CHROME_PROXY is provided
+PROXY_POLICY_FILE="/etc/chromium/policies/managed/ai-browser-proxy.json"
+if [ -n "${CHROME_PROXY:-}" ]; then
+  export CHROME_PROXY
+  export CHROME_PROXY_BYPASS="${CHROME_PROXY_BYPASS:-localhost,127.0.0.1,::1}"
+  python3 - <<'PY'
+import json, os
+policy = {
+    "ProxyMode": "fixed_servers",
+    "ProxyServer": os.environ["CHROME_PROXY"].strip(),
+    "ProxyBypassList": os.environ.get("CHROME_PROXY_BYPASS", "localhost,127.0.0.1,::1").strip(),
+}
+with open("/etc/chromium/policies/managed/ai-browser-proxy.json", "w", encoding="utf-8") as fh:
+    json.dump(policy, fh, indent=2)
+PY
+  chmod 644 "${PROXY_POLICY_FILE}"
+else
+  rm -f "${PROXY_POLICY_FILE}"
+fi
+
 # supervisord runs as PID 1 manager and drops every child daemon to non-root user `chrome`
 exec /usr/bin/supervisord -n -c /etc/supervisor/conf.d/chrome-base.conf

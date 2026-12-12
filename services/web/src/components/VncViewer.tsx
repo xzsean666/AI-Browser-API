@@ -9,6 +9,7 @@ export function buildVncWebSocketUrl(
   wsPath: string,
   browserLocation?: { protocol: string; hostname: string; port?: string; host?: string },
   configuredWsBase = process.env.NEXT_PUBLIC_API_WS_URL,
+  apiPort = "3001",
 ): string {
   const cleanPath = wsPath.startsWith("/") ? wsPath : `/${wsPath}`;
   const trimmedBase = configuredWsBase?.trim() ?? "";
@@ -27,7 +28,7 @@ export function buildVncWebSocketUrl(
   if (browserLocation?.protocol === "https:" && browserLocation.port !== "3000") {
     return `wss://${hostWithPort}${cleanPath}`;
   }
-  return `${proto}//${host}:3001${cleanPath}`;
+  return `${proto}//${host}:${apiPort || "3001"}${cleanPath}`;
 }
 
 interface RfbHandle {
@@ -42,10 +43,12 @@ export function VncViewer({
   chromeId,
   isRunning,
   controlMode,
+  onActionComplete,
 }: {
   chromeId: string;
   isRunning: boolean;
   controlMode?: ChromeControlMode;
+  onActionComplete?: () => void | Promise<void>;
 }) {
   const cardRef = useRef<HTMLDivElement | null>(null);
   const screenRef = useRef<HTMLDivElement | null>(null);
@@ -56,6 +59,7 @@ export function VncViewer({
   const [error, setError] = useState<string | null>(null);
   const [clipText, setClipText] = useState("");
   const [clipHint, setClipHint] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -88,6 +92,7 @@ export function VncViewer({
           host: window.location.host,
         },
         authStatus?.apiWsUrl ?? process.env.NEXT_PUBLIC_API_WS_URL,
+        authStatus?.apiPort ?? "3001",
       );
 
       // @ts-expect-error -- @novnc/novnc does not bundle TypeScript declarations
@@ -151,6 +156,38 @@ export function VncViewer({
     }
   }
 
+  async function runRemoteAction(
+    label: string,
+    fn: () => Promise<unknown>,
+    options: { disconnectFirst?: boolean; hint?: string } = {},
+  ) {
+    setError(null);
+    setClipHint(null);
+    setBusyAction(label);
+    try {
+      if (options.disconnectFirst) {
+        rfbRef.current?.disconnect();
+        rfbRef.current = null;
+        setStatus("disconnected");
+      }
+      await fn();
+      if (options.hint) {
+        setClipHint(options.hint);
+      }
+      await onActionComplete?.();
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : `Failed to ${label}`,
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
   const statusBadgeClass =
     status === "connected"
       ? "ok"
@@ -178,7 +215,68 @@ export function VncViewer({
             Authenticated via 60s single-use WebSocket ticket
           </div>
         </div>
-        <div className="row">
+        <div className="row" style={{ gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+          {isRunning && (
+            <>
+              <button
+                type="button"
+                className="btn secondary sm"
+                disabled={busyAction !== null}
+                title="Restore minimized browser window and maximize it to fill the desktop"
+                onClick={() =>
+                  void runRemoteAction(
+                    "maximize",
+                    () => apiClient.setChromeWindowState(chromeId, "maximize"),
+                    { hint: "Browser window maximized." },
+                  )
+                }
+              >
+                {busyAction === "maximize" ? "Maximizing..." : "Maximize"}
+              </button>
+              <button
+                type="button"
+                className="btn secondary sm"
+                disabled={busyAction !== null}
+                title="Restore browser window to normal size"
+                onClick={() =>
+                  void runRemoteAction(
+                    "restore",
+                    () => apiClient.setChromeWindowState(chromeId, "restore"),
+                    { hint: "Browser window restored to normal." },
+                  )
+                }
+              >
+                {busyAction === "restore" ? "Restoring..." : "Restore"}
+              </button>
+              <button
+                type="button"
+                className="btn secondary sm"
+                disabled={busyAction !== null}
+                title="Open a new blank tab inside the browser"
+                onClick={() =>
+                  void runRemoteAction("new-tab", () => apiClient.openTab(chromeId, {}), {
+                    hint: "Opened a new browser tab.",
+                  })
+                }
+              >
+                {busyAction === "new-tab" ? "Opening..." : "New Tab"}
+              </button>
+              <button
+                type="button"
+                className="btn secondary sm"
+                disabled={busyAction !== null}
+                title="Gracefully flush profile cookies and restart this Chrome container"
+                onClick={() =>
+                  void runRemoteAction("restart", () => apiClient.restartChrome(chromeId), {
+                    disconnectFirst: true,
+                    hint: "Browser restarted; click Open Remote Desktop to reconnect.",
+                  })
+                }
+              >
+                {busyAction === "restart" ? "Restarting..." : "Restart"}
+              </button>
+            </>
+          )}
           {status === "connected" && (
             <button type="button" className="btn secondary sm" onClick={handleToggleFullscreen}>
               Fullscreen
@@ -192,7 +290,7 @@ export function VncViewer({
             <button
               type="button"
               className="btn"
-              disabled={!isRunning}
+              disabled={!isRunning || busyAction !== null}
               onClick={handleConnect}
             >
               {status === "error" ? "Reconnect Desktop" : "Open Remote Desktop"}
@@ -231,8 +329,13 @@ export function VncViewer({
         <p style={{ color: "var(--ok-text)", fontSize: 12, marginTop: 0 }}>{clipHint}</p>
       )}
 
-      <div ref={screenRef} className="vnc-viewport">
-        {status === "disconnected" && (
+      <div className="vnc-viewport">
+        <div
+          ref={screenRef}
+          className="vnc-screen"
+          style={{ display: status === "disconnected" || status === "error" ? "none" : "block" }}
+        />
+        {(status === "disconnected" || status === "error") && (
           <div className="vnc-placeholder">
             <div style={{ color: "var(--accent-bright)", marginBottom: 8 }}>
               <ChromeIcon width={32} height={32} />
