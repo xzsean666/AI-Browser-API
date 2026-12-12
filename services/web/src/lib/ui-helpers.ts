@@ -150,6 +150,41 @@ export function describeControlMode(mode: ChromeControlMode): { label: string; b
   }
 }
 
+export function describeTaskStatus(status: TaskStatus): { badgeClass: "ok" | "warn" | "err" | "accent"; pulse: boolean } {
+  switch (status) {
+    case "success":
+      return { badgeClass: "ok", pulse: false };
+    case "failed":
+    case "timeout":
+    case "cancelled":
+      return { badgeClass: "err", pulse: false };
+    case "running":
+    case "verifying":
+      return { badgeClass: "accent", pulse: true };
+    case "queued":
+    case "waiting_login":
+    case "waiting_verification":
+    case "waiting_human":
+      return { badgeClass: "warn", pulse: status !== "queued" };
+    default:
+      return { badgeClass: "warn", pulse: false };
+  }
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${Math.max(1, Math.round(kb))} KB`;
+  return `${(kb / 1024).toFixed(2)} MB`;
+}
+
+export function formatShortTimestamp(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toISOString().replace("T", " ").slice(0, 19);
+}
+
 export function toBffArtifactUrl(apiPath: string | null): string | null {
   if (!apiPath) return null;
   if (apiPath.startsWith("/api/v1/")) {

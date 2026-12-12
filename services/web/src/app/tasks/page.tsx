@@ -11,8 +11,10 @@ import type {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { RefreshIcon, TaskIcon } from "@/components/Icons";
 import { TaskSubmitForm } from "@/components/TaskSubmitForm";
 import { ApiClientError, apiClient } from "@/lib/api-client";
+import { describeTaskStatus, formatShortTimestamp } from "@/lib/ui-helpers";
 
 export default function TasksPage() {
   const router = useRouter();
@@ -53,29 +55,48 @@ export default function TasksPage() {
 
   return (
     <div>
-      <h1 style={{ marginTop: 0 }}>Async Task Center</h1>
+      <header className="page-header animate-enter">
+        <div>
+          <div className="page-eyebrow">
+            <TaskIcon width={14} height={14} />
+            Queue &amp; Orchestration
+          </div>
+          <h1 className="page-title">Async Task Center</h1>
+          <p className="page-subtitle">
+            Submit natural-language AI jobs or deterministic Action DSL batches with per-Chrome exclusive locking, idempotency protection, and tiered verification.
+          </p>
+        </div>
+        <button type="button" className="btn secondary" onClick={() => void load()}>
+          <RefreshIcon width={14} height={14} />
+          Refresh Queue
+        </button>
+      </header>
 
       {stats && (
-        <div className="grid" style={{ marginBottom: 16 }}>
-          <div className="card">
-            <div className="muted">Waiting / Delayed</div>
-            <div style={{ fontSize: 22, fontWeight: 700 }}>{stats.waiting + stats.delayed}</div>
+        <section className="kpi-grid">
+          <div className="kpi-card animate-enter delay-1">
+            <div className="kpi-label">Waiting / Delayed</div>
+            <div className="kpi-value">{stats.waiting + stats.delayed}</div>
           </div>
-          <div className="card">
-            <div className="muted">Active</div>
-            <div style={{ fontSize: 22, fontWeight: 700 }}>{stats.active}</div>
+          <div className="kpi-card animate-enter delay-2">
+            <div className="kpi-label">Active</div>
+            <div className="kpi-value" style={{ color: "var(--accent-bright)" }}>{stats.active}</div>
           </div>
-          <div className="card">
-            <div className="muted">Waiting Human</div>
-            <div style={{ fontSize: 22, fontWeight: 700 }}>{stats.pausedOrHuman ?? 0}</div>
-          </div>
-          <div className="card">
-            <div className="muted">Completed / Failed</div>
-            <div style={{ fontSize: 22, fontWeight: 700 }}>
-              {stats.completed} / {stats.failed}
+          <div className="kpi-card animate-enter delay-3">
+            <div className="kpi-label">Waiting Human</div>
+            <div className="kpi-value" style={{ color: "var(--warn-text)" }}>
+              {stats.pausedOrHuman ?? 0}
             </div>
           </div>
-        </div>
+          <div className="kpi-card animate-enter delay-4">
+            <div className="kpi-label">Completed / Failed</div>
+            <div className="kpi-value">
+              <span style={{ color: "var(--ok-text)" }}>{stats.completed}</span>
+              <span style={{ color: "var(--dim)", margin: "0 6px" }}>/</span>
+              <span style={{ color: "var(--err-text)" }}>{stats.failed}</span>
+            </div>
+          </div>
+        </section>
       )}
 
       <TaskSubmitForm
@@ -89,11 +110,11 @@ export default function TasksPage() {
         }}
       />
 
-      {error && <div className="card" style={{ borderColor: "var(--err)" }}>{error}</div>}
+      {error && <div className="card card-alert-err">{error}</div>}
 
-      <div className="card">
-        <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
-          <h3 style={{ margin: 0 }}>Task Queue</h3>
+      <div className="card animate-enter delay-2">
+        <div className="card-header">
+          <h3 className="card-title">Task Queue ({tasks.length})</h3>
           <div className="row">
             <select
               aria-label="Filter tasks by status"
@@ -112,58 +133,62 @@ export default function TasksPage() {
               <option value="failed">failed</option>
               <option value="cancelled">cancelled</option>
             </select>
-            <button type="button" className="btn secondary" onClick={() => void load()}>
+            <button type="button" className="btn secondary sm" onClick={() => void load()}>
               Refresh
             </button>
           </div>
         </div>
 
-        <table className="table">
-          <thead>
-            <tr>
-              <th>Task ID</th>
-              <th>Status</th>
-              <th>Chrome</th>
-              <th>Mode / Engine</th>
-              <th>Step</th>
-              <th>Created</th>
-            </tr>
-          </thead>
-          <tbody>
-            {tasks.length === 0 ? (
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
               <tr>
-                <td colSpan={6} className="muted">No tasks found.</td>
+                <th>Task ID</th>
+                <th>Status</th>
+                <th>Chrome</th>
+                <th>Mode / Engine</th>
+                <th>Step</th>
+                <th>Created</th>
               </tr>
-            ) : (
-              tasks.map((t) => (
-                <tr key={t.taskId}>
-                  <td>
-                    <Link href={`/tasks/${t.taskId}`} style={{ color: "var(--accent)" }}>
-                      <code>{t.taskId}</code>
-                    </Link>
-                  </td>
-                  <td>
-                    <span
-                      className={`badge ${
-                        t.status === "success"
-                          ? "ok"
-                          : t.status === "failed" || t.status === "timeout"
-                            ? "err"
-                            : "warn"
-                      }`}
-                    >
-                      {t.status}
-                    </span>
-                  </td>
-                  <td><code>{t.chromeId}</code></td>
-                  <td>{t.mode} / {t.engine}</td>
-                  <td className="muted">{t.currentStep ?? "-"}</td>
-                  <td className="muted">{t.createdAt}</td>
+            </thead>
+            <tbody>
+              {tasks.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="muted">No tasks found.</td>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+              ) : (
+                tasks.map((t) => {
+                  const st = describeTaskStatus(t.status);
+                  return (
+                    <tr key={t.taskId}>
+                      <td>
+                        <Link href={`/tasks/${t.taskId}`} className="link-accent">
+                          <code>{t.taskId}</code>
+                        </Link>
+                      </td>
+                      <td>
+                        <span className={`badge ${st.badgeClass}`}>
+                          {st.pulse && <span className="status-dot pulse" />}
+                          {t.status}
+                        </span>
+                      </td>
+                      <td>
+                        <Link href={`/chromes/${t.chromeId}`} className="link-accent">
+                          <code>{t.chromeId}</code>
+                        </Link>
+                      </td>
+                      <td>{t.mode} / {t.engine}</td>
+                      <td className="muted">{t.currentStep ?? "-"}</td>
+                      <td className="muted mono" style={{ fontSize: 12 }}>
+                        {formatShortTimestamp(t.createdAt)}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );

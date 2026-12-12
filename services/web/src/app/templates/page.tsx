@@ -7,6 +7,7 @@ import {
   type VerificationMode,
 } from "@ai-browser/contracts";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { RefreshIcon, TemplateIcon } from "@/components/Icons";
 import { ApiClientError, apiClient } from "@/lib/api-client";
 
 const DEFAULT_ACTIONS = JSON.stringify(
@@ -134,17 +135,40 @@ export default function TemplatesPage() {
 
   return (
     <div>
-      <h1 style={{ marginTop: 0 }}>Prompt Quick Templates</h1>
-      <p className="muted">
-        Reusable prompt and Action DSL templates with <code>{"{{variable}}"}</code> placeholders for one-click execution.
-      </p>
+      <header className="page-header animate-enter">
+        <div>
+          <div className="page-eyebrow">
+            <TemplateIcon width={14} height={14} />
+            Playbook Library
+          </div>
+          <h1 className="page-title">Prompt Quick Templates</h1>
+          <p className="page-subtitle">
+            Reusable prompt and Action DSL templates with <code>{"{{variable}}"}</code> placeholders for one-click execution.
+          </p>
+        </div>
+        <button type="button" className="btn secondary" onClick={() => void load()}>
+          <RefreshIcon width={14} height={14} />
+          Refresh
+        </button>
+      </header>
 
-      <form className="card" onSubmit={handleSubmit}>
-        <h3 style={{ marginTop: 0 }}>{editingId ? `Edit Template (${editingId})` : "Create Quick Template"}</h3>
+      <form className="card animate-enter delay-1" onSubmit={handleSubmit}>
+        <div className="card-header">
+          <h3 className="card-title">
+            {editingId ? `Edit Template (${editingId})` : "Create Quick Template"}
+          </h3>
+          {detectedVars.length > 0 && (
+            <div className="row" style={{ gap: 6 }}>
+              {detectedVars.map((v) => (
+                <code key={v}>{`{{${v}}}`}</code>
+              ))}
+            </div>
+          )}
+        </div>
 
         <div className="grid">
           <div>
-            <label className="muted">Template Name</label>
+            <label className="field-label">Template Name</label>
             <input
               className="input"
               placeholder="e.g. Daily Order Export"
@@ -154,7 +178,7 @@ export default function TemplatesPage() {
             />
           </div>
           <div>
-            <label className="muted">Category</label>
+            <label className="field-label">Category</label>
             <input
               className="input"
               placeholder="extraction / auth / workflow / custom"
@@ -163,7 +187,7 @@ export default function TemplatesPage() {
             />
           </div>
           <div>
-            <label className="muted">Mode</label>
+            <label className="field-label">Mode</label>
             <select
               className="select"
               value={mode}
@@ -174,7 +198,7 @@ export default function TemplatesPage() {
             </select>
           </div>
           <div>
-            <label className="muted">Verification Mode (optional)</label>
+            <label className="field-label">Verification Mode (optional)</label>
             <select
               className="select"
               value={verificationMode}
@@ -190,7 +214,7 @@ export default function TemplatesPage() {
 
         <div className="grid" style={{ marginTop: 12 }}>
           <div>
-            <label className="muted">Description (optional)</label>
+            <label className="field-label">Description (optional)</label>
             <input
               className="input"
               value={description}
@@ -198,7 +222,7 @@ export default function TemplatesPage() {
             />
           </div>
           <div>
-            <label className="muted">Sensitive Action Keywords (comma-separated)</label>
+            <label className="field-label">Sensitive Action Keywords (comma-separated)</label>
             <input
               className="input"
               placeholder="pay, submit, delete"
@@ -211,7 +235,7 @@ export default function TemplatesPage() {
         <div style={{ marginTop: 12 }}>
           {mode === "natural" ? (
             <div>
-              <label className="muted">Instruction Template</label>
+              <label className="field-label">Instruction Template</label>
               <textarea
                 className="textarea"
                 rows={3}
@@ -223,11 +247,10 @@ export default function TemplatesPage() {
             </div>
           ) : (
             <div>
-              <label className="muted">Action DSL JSON Template</label>
+              <label className="field-label">Action DSL JSON Template</label>
               <textarea
-                className="textarea"
+                className="textarea mono"
                 rows={6}
-                style={{ fontFamily: "monospace" }}
                 value={actionsJson}
                 onChange={(e) => setActionsJson(e.target.value)}
                 required
@@ -237,25 +260,24 @@ export default function TemplatesPage() {
         </div>
 
         <div style={{ marginTop: 12 }}>
-          <label className="muted">
+          <label className="field-label">
             Default Variables JSON{" "}
             {detectedVars.length > 0 && (
               <span>(Detected: {detectedVars.map((v) => `{{${v}}}`).join(", ")})</span>
             )}
           </label>
           <textarea
-            className="textarea"
+            className="textarea mono"
             rows={2}
-            style={{ fontFamily: "monospace" }}
             value={defaultVarsJson}
             onChange={(e) => setDefaultVarsJson(e.target.value)}
           />
         </div>
 
-        {message && <p style={{ color: "var(--ok)", fontSize: 13 }}>{message}</p>}
-        {error && <p style={{ color: "var(--err)", fontSize: 13 }}>{error}</p>}
+        {message && <p style={{ color: "var(--ok-text)", fontSize: 13 }}>{message}</p>}
+        {error && <p style={{ color: "var(--err-text)", fontSize: 13 }}>{error}</p>}
 
-        <div className="row" style={{ marginTop: 12 }}>
+        <div className="row" style={{ marginTop: 14 }}>
           <button type="submit" className="btn">
             {editingId ? "Update Template" : "Create Template"}
           </button>
@@ -267,61 +289,71 @@ export default function TemplatesPage() {
         </div>
       </form>
 
-      <div className="card">
-        <h3 style={{ marginTop: 0 }}>Saved &amp; Built-in Templates ({templates.length})</h3>
-        <table className="table">
-          <thead>
-            <tr>
-              <th>Name</th>
-              <th>Mode / Category</th>
-              <th>Variables</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {templates.map((t) => (
-              <tr key={t.id}>
-                <td>
-                  <strong>{t.name}</strong>{" "}
-                  {t.builtin && <span className="badge">builtin</span>}
-                  {t.description && <div className="muted">{t.description}</div>}
-                </td>
-                <td>
-                  <span className="badge">{t.mode}</span>{" "}
-                  <span className="muted">{t.category}</span>
-                </td>
-                <td>
-                  {t.variables.length > 0 ? (
-                    t.variables.map((v) => (
-                      <code key={v} style={{ marginRight: 6 }}>{`{{${v}}}`}</code>
-                    ))
-                  ) : (
-                    <span className="muted">-</span>
-                  )}
-                </td>
-                <td className="row">
-                  <button type="button" className="btn secondary" onClick={() => startEdit(t)}>
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    className="btn danger"
-                    onClick={() =>
-                      void apiClient
-                        .deleteTemplate(t.id)
-                        .then(() => load())
-                        .catch((err) =>
-                          setError(err instanceof ApiClientError ? err.message : "Delete failed"),
-                        )
-                    }
-                  >
-                    Delete
-                  </button>
-                </td>
+      <div className="card animate-enter delay-2">
+        <div className="card-header">
+          <h3 className="card-title">Saved &amp; Built-in Templates ({templates.length})</h3>
+        </div>
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Mode / Category</th>
+                <th>Variables</th>
+                <th>Actions</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {templates.map((t) => (
+                <tr key={t.id}>
+                  <td>
+                    <div className="row" style={{ gap: 8 }}>
+                      <strong>{t.name}</strong>
+                      {t.builtin && <span className="badge accent">builtin</span>}
+                    </div>
+                    {t.description && <div className="muted" style={{ marginTop: 3 }}>{t.description}</div>}
+                  </td>
+                  <td>
+                    <span className="badge">{t.mode}</span>{" "}
+                    <span className="muted">{t.category}</span>
+                  </td>
+                  <td>
+                    {t.variables.length > 0 ? (
+                      <div className="row" style={{ gap: 6 }}>
+                        {t.variables.map((v) => (
+                          <code key={v}>{`{{${v}}}`}</code>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="muted">-</span>
+                    )}
+                  </td>
+                  <td>
+                    <div className="row" style={{ gap: 6 }}>
+                      <button type="button" className="btn secondary sm" onClick={() => startEdit(t)}>
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="btn danger sm"
+                        onClick={() =>
+                          void apiClient
+                            .deleteTemplate(t.id)
+                            .then(() => load())
+                            .catch((err) =>
+                              setError(err instanceof ApiClientError ? err.message : "Delete failed"),
+                            )
+                        }
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );

@@ -4,8 +4,9 @@ import type { UnifiedTaskResult } from "@ai-browser/contracts";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { RefreshIcon, TaskIcon } from "@/components/Icons";
 import { ApiClientError, apiClient } from "@/lib/api-client";
-import { getHumanInterventionActions, toBffArtifactUrl } from "@/lib/ui-helpers";
+import { describeTaskStatus, getHumanInterventionActions, toBffArtifactUrl } from "@/lib/ui-helpers";
 
 export default function TaskDetailPage() {
   const params = useParams<{ id: string }>();
@@ -60,30 +61,54 @@ export default function TaskDetailPage() {
 
   const humanUi = result ? getHumanInterventionActions(result.status) : null;
   const screenshotUrl = toBffArtifactUrl(result?.screenshot ?? null);
+  const statusInfo = result ? describeTaskStatus(result.status) : null;
 
   return (
     <div>
-      <h1 style={{ marginTop: 0 }}>Task Detail: <code>{taskId}</code></h1>
-      {error && <div className="card" style={{ borderColor: "var(--err)" }}>{error}</div>}
+      <header className="page-header animate-enter">
+        <div>
+          <div className="page-eyebrow">
+            <TaskIcon width={14} height={14} />
+            Task Telemetry
+          </div>
+          <h1 className="page-title">
+            Task Detail: <code>{taskId}</code>
+          </h1>
+        </div>
+        <div className="row">
+          <Link href="/tasks" className="btn secondary sm">
+            &larr; Task Center
+          </Link>
+          <button type="button" className="btn secondary sm" onClick={() => void load()}>
+            <RefreshIcon width={14} height={14} />
+            Refresh
+          </button>
+        </div>
+      </header>
+
+      {error && <div className="card card-alert-err">{error}</div>}
 
       {result && (
         <>
-          <div className="card">
-            <div className="row" style={{ justifyContent: "space-between" }}>
+          <div className="card animate-enter delay-1">
+            <div className="row-between">
               <div>
-                <div>
-                  <strong>Status:</strong>{" "}
-                  <span className={`badge ${result.success ? "ok" : result.error ? "err" : "warn"}`}>
+                <div className="row" style={{ gap: 10 }}>
+                  <span className={`badge ${statusInfo?.badgeClass ?? "warn"}`}>
+                    {statusInfo?.pulse && <span className="status-dot pulse" />}
                     {result.status}
-                  </span>{" "}
-                  <span className="muted" style={{ marginLeft: 8 }}>
-                    ready={String(result.ready)} | engine={result.engine} | mode={result.mode}
+                  </span>
+                  <span className="muted mono" style={{ fontSize: 12 }}>
+                    ready={String(result.ready)} · engine={result.engine} · mode={result.mode}
                   </span>
                 </div>
-                <div className="muted" style={{ marginTop: 6 }}>
-                  Chrome: <Link href={`/chromes/${result.chromeId}`} style={{ color: "var(--accent)" }}><code>{result.chromeId}</code></Link>
-                  {result.tabId ? <> | Tab: <code>{result.tabId}</code></> : null}
-                  {result.model ? <> | Model: <code>{result.model}</code></> : null}
+                <div className="muted" style={{ marginTop: 10 }}>
+                  Chrome:{" "}
+                  <Link href={`/chromes/${result.chromeId}`} className="link-accent">
+                    <code>{result.chromeId}</code>
+                  </Link>
+                  {result.tabId ? <> · Tab: <code>{result.tabId}</code></> : null}
+                  {result.model ? <> · Model: <code>{result.model}</code></> : null}
                 </div>
               </div>
 
@@ -98,17 +123,16 @@ export default function TaskDetailPage() {
                     Cancel Task
                   </button>
                 )}
-                <button type="button" className="btn secondary" onClick={() => void load()}>
-                  Refresh
-                </button>
               </div>
             </div>
           </div>
 
           {humanUi?.showResume && (
-            <div className="card" style={{ borderColor: "var(--warn)" }}>
-              <h3 style={{ marginTop: 0 }}>Manual Login / Verification Required</h3>
-              <p className="muted">
+            <div className="card card-alert-warn animate-enter">
+              <h3 className="card-title" style={{ marginBottom: 8 }}>
+                Manual Login / Verification Required
+              </h3>
+              <p className="muted" style={{ marginTop: 0 }}>
                 Open the Chrome remote desktop to finish login, CAPTCHA, or MFA manually, then click Resume.
               </p>
               <div className="row">
@@ -136,9 +160,11 @@ export default function TaskDetailPage() {
           )}
 
           {humanUi?.showApproveReject && (
-            <div className="card" style={{ borderColor: "var(--warn)" }}>
-              <h3 style={{ marginTop: 0 }}>Sensitive Action Awaiting Approval</h3>
-              <p className="muted">
+            <div className="card card-alert-warn animate-enter">
+              <h3 className="card-title" style={{ marginBottom: 8 }}>
+                Sensitive Action Awaiting Approval
+              </h3>
+              <p className="muted" style={{ marginTop: 0 }}>
                 Inspect the pre-action screenshot or open the remote desktop before approving execution.
               </p>
               <div className="row">
@@ -166,73 +192,89 @@ export default function TaskDetailPage() {
           )}
 
           {result.error && (
-            <div className="card" style={{ borderColor: "var(--err)" }}>
-              <h3 style={{ marginTop: 0 }}>Error: <code>{result.error.code}</code></h3>
+            <div className="card card-alert-err animate-enter">
+              <h3 className="card-title" style={{ marginBottom: 6 }}>
+                Error: <code>{result.error.code}</code>
+              </h3>
               <p style={{ marginBottom: 0 }}>{result.error.message}</p>
             </div>
           )}
 
-          <div className="grid">
-            <div className="card">
-              <h3 style={{ marginTop: 0 }}>Summary &amp; Verification</h3>
-              <p>{result.summary ?? <span className="muted">Pending...</span>}</p>
+          <div className="grid-2 animate-enter delay-2">
+            <div className="card" style={{ marginBottom: 0 }}>
+              <div className="card-header">
+                <h3 className="card-title">Summary &amp; Verification</h3>
+                {result.verification && (
+                  <span className={`badge ${result.verification.passed ? "ok" : "err"}`}>
+                    {result.verification.passed ? "Verified" : "Failed"} ({result.verification.confidence})
+                  </span>
+                )}
+              </div>
+              <p style={{ marginTop: 0 }}>
+                {result.summary ?? <span className="muted">Pending...</span>}
+              </p>
               {result.verification && (
-                <div>
-                  <div>
-                    <strong>Mode:</strong> {result.verification.mode} |{" "}
-                    <strong>Passed:</strong> {String(result.verification.passed)} |{" "}
-                    <strong>Confidence:</strong> {result.verification.confidence}
+                <div className="subpanel" style={{ marginBottom: 0 }}>
+                  <div className="muted" style={{ fontSize: 12 }}>
+                    <strong>Mode:</strong> <code>{result.verification.mode}</code> ·{" "}
+                    <strong>Passed:</strong> <code>{String(result.verification.passed)}</code>
                   </div>
-                  <p className="muted">{result.verification.reason}</p>
+                  <p className="muted" style={{ margin: "6px 0 0" }}>{result.verification.reason}</p>
                 </div>
               )}
             </div>
 
-            <div className="card">
-              <h3 style={{ marginTop: 0 }}>Latest Screenshot</h3>
+            <div className="card" style={{ marginBottom: 0 }}>
+              <div className="card-header">
+                <h3 className="card-title">Latest Screenshot</h3>
+              </div>
               {screenshotUrl ? (
                 <img
                   src={screenshotUrl}
                   alt="Task screenshot"
-                  style={{ maxWidth: "100%", borderRadius: 6, border: "1px solid var(--border)" }}
+                  className="screenshot-frame"
                 />
               ) : (
-                <p className="muted">No screenshot artifact yet.</p>
+                <p className="muted" style={{ margin: 0 }}>No screenshot artifact yet.</p>
               )}
             </div>
           </div>
 
-          <div className="card">
-            <h3 style={{ marginTop: 0 }}>Structured Data</h3>
-            <pre style={{ overflowX: "auto", fontSize: 12 }}>
-              {JSON.stringify(result.data, null, 2)}
-            </pre>
+          <div className="card animate-enter delay-3" style={{ marginTop: 18 }}>
+            <div className="card-header">
+              <h3 className="card-title">Structured Data</h3>
+            </div>
+            <pre>{JSON.stringify(result.data, null, 2)}</pre>
           </div>
 
-          <div className="card">
-            <h3 style={{ marginTop: 0 }}>Execution Log ({result.executionLog.length})</h3>
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Step</th>
-                  <th>Action</th>
-                  <th>Status</th>
-                  <th>Duration</th>
-                  <th>Detail</th>
-                </tr>
-              </thead>
-              <tbody>
-                {result.executionLog.map((entry) => (
-                  <tr key={`${entry.step}-${entry.timestamp}`}>
-                    <td>{entry.step}</td>
-                    <td><code>{entry.action}</code></td>
-                    <td><span className="badge">{entry.status}</span></td>
-                    <td>{entry.durationMs !== undefined ? `${entry.durationMs}ms` : "-"}</td>
-                    <td className="muted">{entry.detail ?? "-"}</td>
+          <div className="card animate-enter delay-4">
+            <div className="card-header">
+              <h3 className="card-title">Execution Log ({result.executionLog.length})</h3>
+            </div>
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Step</th>
+                    <th>Action</th>
+                    <th>Status</th>
+                    <th>Duration</th>
+                    <th>Detail</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {result.executionLog.map((entry) => (
+                    <tr key={`${entry.step}-${entry.timestamp}`}>
+                      <td><code>#{entry.step}</code></td>
+                      <td><code>{entry.action}</code></td>
+                      <td><span className="badge">{entry.status}</span></td>
+                      <td className="mono">{entry.durationMs !== undefined ? `${entry.durationMs}ms` : "-"}</td>
+                      <td className="muted">{entry.detail ?? "-"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </>
       )}

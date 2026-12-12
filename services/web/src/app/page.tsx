@@ -2,15 +2,27 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import {
+  ArrowRightIcon,
+  ChromeIcon,
+  EngineIcon,
+  KeyModelIcon,
+  OverviewIcon,
+  ProfileIcon,
+  TaskIcon,
+  TemplateIcon,
+} from "@/components/Icons";
 import { ApiClientError, apiClient, type HealthOverview } from "@/lib/api-client";
 
 export default function OverviewPage() {
   const [health, setHealth] = useState<HealthOverview | null>(null);
   const [stats, setStats] = useState<{
     chromes: number;
+    runningChromes: number;
     profiles: number;
     waitingTasks: number;
     activeTasks: number;
+    models: number;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -20,17 +32,20 @@ export default function OverviewPage() {
       try {
         const h = await apiClient.getHealth();
         if (!cancelled) setHealth(h);
-        const [chromes, profiles, taskStats] = await Promise.all([
+        const [chromes, profiles, taskStats, models] = await Promise.all([
           apiClient.listChromes(),
           apiClient.listProfiles(),
           apiClient.getTaskStats(),
+          apiClient.listModels(),
         ]);
         if (!cancelled) {
           setStats({
             chromes: chromes.length,
+            runningChromes: chromes.filter((c) => c.status === "running").length,
             profiles: profiles.length,
             waitingTasks: taskStats.waiting + taskStats.delayed,
             activeTasks: taskStats.active,
+            models: models.length,
           });
         }
       } catch (err) {
@@ -50,14 +65,32 @@ export default function OverviewPage() {
 
   return (
     <div>
-      <h1 style={{ marginTop: 0 }}>Control Plane Overview</h1>
-      <p className="muted">
-        Manage persistent Chrome instances, isolated Profiles, remote noVNC takeover, and async automation tasks.
-      </p>
+      <header className="page-header animate-enter">
+        <div>
+          <div className="page-eyebrow">
+            <OverviewIcon width={14} height={14} />
+            Mission Control
+          </div>
+          <h1 className="page-title">Control Plane Overview</h1>
+          <p className="page-subtitle">
+            Orchestrate isolated persistent Chrome containers, noVNC human takeover, AI Key routing, and async automation pipelines.
+          </p>
+        </div>
+        <div className="row">
+          <Link href="/chromes" className="btn">
+            <ChromeIcon width={15} height={15} />
+            Launch Chrome GUI
+          </Link>
+          <Link href="/tasks" className="btn secondary">
+            <TaskIcon width={15} height={15} />
+            Dispatch Task
+          </Link>
+        </div>
+      </header>
 
       {error && (
-        <div className="card" style={{ borderColor: "var(--warn)" }}>
-          <div className="row" style={{ justifyContent: "space-between" }}>
+        <div className="card card-alert-warn animate-enter">
+          <div className="row-between">
             <span>{error}</span>
             <Link href="/login" className="btn">
               Go to Login
@@ -66,49 +99,165 @@ export default function OverviewPage() {
         </div>
       )}
 
-      <div className="grid">
-        <div className="card">
-          <div className="muted">API Status</div>
-          <div style={{ fontSize: 22, fontWeight: 700, marginTop: 6 }}>
-            {health ? health.status.toUpperCase() : "Loading..."}
+      <section className="hero-asymmetric animate-enter delay-1">
+        <div className="hero-panel">
+          <div className="row-between" style={{ marginBottom: 14 }}>
+            <span className={`badge ${health?.status === "ok" ? "ok" : "warn"}`}>
+              <span className={`status-dot ${health?.status === "ok" ? "pulse" : ""}`} />
+              API {health ? health.status.toUpperCase() : "PROBING"}
+            </span>
+            {health?.version && (
+              <span className="muted mono" style={{ fontSize: 11.5 }}>
+                v{health.version}
+              </span>
+            )}
           </div>
-          {health?.kvdb && (
-            <div className="muted" style={{ marginTop: 4 }}>
-              kvdb: {health.kvdb.provider} ({health.kvdb.latencyMs}ms)
+
+          <h2 style={{ margin: "0 0 8px", fontSize: 22 }}>
+            Containerized Browser Automation Grid
+          </h2>
+          <p className="muted" style={{ margin: "0 0 18px", maxWidth: "56ch" }}>
+            Every browser runs on an isolated network plane with encrypted credential storage, non-blocking Chrome locks, and instant remote desktop intervention.
+          </p>
+
+          <div className="row">
+            <Link href="/chromes" className="btn secondary sm">
+              Manage Fleet
+              <ArrowRightIcon width={14} height={14} />
+            </Link>
+            <Link href="/models" className="btn secondary sm">
+              Configure AI Keys ({stats ? stats.models : "--"})
+            </Link>
+            <Link href="/templates" className="btn secondary sm">
+              Prompt Templates
+            </Link>
+          </div>
+        </div>
+
+        <div className="card" style={{ marginBottom: 0 }}>
+          <div className="card-header">
+            <h3 className="card-title">KVDB Persistence Engine</h3>
+            <span className={`badge ${health?.kvdb?.ok ? "ok" : "warn"}`}>
+              {health?.kvdb?.ok ? "Online" : "Checking"}
+            </span>
+          </div>
+          {health?.kvdb ? (
+            <div style={{ display: "grid", gap: 10 }}>
+              <div className="row-between">
+                <span className="muted">Driver Provider</span>
+                <code>{health.kvdb.provider}</code>
+              </div>
+              <div className="row-between">
+                <span className="muted">Probe Latency</span>
+                <code>{health.kvdb.latencyMs} ms</code>
+              </div>
+              <div className="row-between">
+                <span className="muted">Ops (R / W / D)</span>
+                <code>
+                  {health.kvdb.reads} / {health.kvdb.writes} / {health.kvdb.deletes}
+                </code>
+              </div>
             </div>
+          ) : (
+            <p className="muted" style={{ margin: 0 }}>
+              Sign in or await health probe telemetry...
+            </p>
           )}
         </div>
+      </section>
 
-        <div className="card">
-          <div className="muted">Chrome Instances</div>
-          <div style={{ fontSize: 22, fontWeight: 700, marginTop: 6 }}>
-            {stats ? stats.chromes : "--"}
+      <section className="kpi-grid">
+        <div className="kpi-card animate-enter delay-1">
+          <div className="kpi-label">
+            <span>Chrome Instances</span>
+            <ChromeIcon width={15} height={15} style={{ color: "var(--accent-bright)" }} />
           </div>
-          <Link href="/chromes" className="muted">
-            Manage Chromes &rarr;
+          <div className="kpi-value">{stats ? stats.chromes : "--"}</div>
+          <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+            {stats ? `${stats.runningChromes} running right now` : "Awaiting telemetry"}
+          </div>
+          <Link href="/chromes" className="kpi-foot">
+            Manage Chromes <ArrowRightIcon width={13} height={13} />
           </Link>
         </div>
 
-        <div className="card">
-          <div className="muted">Persistent Profiles</div>
-          <div style={{ fontSize: 22, fontWeight: 700, marginTop: 6 }}>
-            {stats ? stats.profiles : "--"}
+        <div className="kpi-card animate-enter delay-2">
+          <div className="kpi-label">
+            <span>Persistent Profiles</span>
+            <ProfileIcon width={15} height={15} style={{ color: "var(--ok-text)" }} />
           </div>
-          <Link href="/profiles" className="muted">
-            Manage Profiles &rarr;
+          <div className="kpi-value">{stats ? stats.profiles : "--"}</div>
+          <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+            Isolated under ./data/browsers
+          </div>
+          <Link href="/profiles" className="kpi-foot">
+            Manage Profiles <ArrowRightIcon width={13} height={13} />
           </Link>
         </div>
 
-        <div className="card">
-          <div className="muted">Active / Queued Tasks</div>
-          <div style={{ fontSize: 22, fontWeight: 700, marginTop: 6 }}>
+        <div className="kpi-card animate-enter delay-3">
+          <div className="kpi-label">
+            <span>Active / Queued Tasks</span>
+            <TaskIcon width={15} height={15} style={{ color: "var(--warn-text)" }} />
+          </div>
+          <div className="kpi-value">
             {stats ? `${stats.activeTasks} / ${stats.waitingTasks}` : "--"}
           </div>
-          <Link href="/tasks" className="muted">
-            Open Task Center &rarr;
+          <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+            Non-blocking 202 async queue
+          </div>
+          <Link href="/tasks" className="kpi-foot">
+            Open Task Center <ArrowRightIcon width={13} height={13} />
           </Link>
         </div>
-      </div>
+
+        <div className="kpi-card animate-enter delay-4">
+          <div className="kpi-label">
+            <span>AI Keys &amp; Models</span>
+            <KeyModelIcon width={15} height={15} style={{ color: "var(--accent-bright)" }} />
+          </div>
+          <div className="kpi-value">{stats ? stats.models : "--"}</div>
+          <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+            AES-256-GCM encrypted vault
+          </div>
+          <Link href="/models" className="kpi-foot">
+            Manage AI Keys <ArrowRightIcon width={13} height={13} />
+          </Link>
+        </div>
+      </section>
+
+      <section className="grid-2 animate-enter delay-4">
+        <div className="card card-interactive" style={{ marginBottom: 0 }}>
+          <div className="card-header">
+            <h3 className="card-title">
+              <TemplateIcon width={17} height={17} style={{ color: "var(--accent-bright)" }} />
+              Prompt Quick Templates
+            </h3>
+            <Link href="/templates" className="btn secondary sm">
+              Open Studio
+            </Link>
+          </div>
+          <p className="muted" style={{ margin: 0 }}>
+            Standardize repeatable Natural Language and Action DSL workflows with parameterized{" "}
+            <code>{"{{variable}}"}</code> placeholders and sensitivity guards.
+          </p>
+        </div>
+
+        <div className="card card-interactive" style={{ marginBottom: 0 }}>
+          <div className="card-header">
+            <h3 className="card-title">
+              <EngineIcon width={17} height={17} style={{ color: "var(--ok-text)" }} />
+              Stateless CDP Engines
+            </h3>
+            <Link href="/engines" className="btn secondary sm">
+              Inspect Engines
+            </Link>
+          </div>
+          <p className="muted" style={{ margin: 0 }}>
+            Monitor <code>browser-use-worker</code> and <code>playwright-worker</code> health probes and switch default routing per execution mode dynamically.
+          </p>
+        </div>
+      </section>
     </div>
   );
 }

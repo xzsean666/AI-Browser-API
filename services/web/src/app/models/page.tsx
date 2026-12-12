@@ -2,6 +2,7 @@
 
 import type { ModelDto, ModelProvider, ProfileDto } from "@ai-browser/contracts";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { KeyModelIcon, RefreshIcon } from "@/components/Icons";
 import { ApiClientError, apiClient } from "@/lib/api-client";
 import {
   PROVIDER_PRESETS,
@@ -48,7 +49,6 @@ export default function ModelsPage() {
     const prevPreset = getProviderPreset(provider);
     const nextPreset = getProviderPreset(nextProvider);
     setProvider(nextProvider);
-    // Auto-fill official Base URL when switching presets unless user entered a custom URL
     if (!baseUrl.trim() || baseUrl.trim() === prevPreset.defaultBaseUrl) {
       setBaseUrl(nextPreset.defaultBaseUrl);
     }
@@ -96,7 +96,6 @@ export default function ModelsPage() {
     setProvider(m.provider);
     setModelName(m.modelName);
     setBaseUrl(m.baseUrl ?? getProviderPreset(m.provider).defaultBaseUrl);
-    // Never prefill plaintext key
     setApiKey("");
     setNotes(m.notes ?? "");
     setIsDefault(m.isDefault);
@@ -153,24 +152,39 @@ export default function ModelsPage() {
 
   return (
     <div>
-      <h1 style={{ marginTop: 0 }}>Unified AI API Keys &amp; Models</h1>
-      <p className="muted">
-        Manage official provider keys (OpenAI, DeepSeek, Gemini, Qwen, NVIDIA NIM) and custom OpenAI-compatible endpoints in one place.
-        You can create multiple model groups sharing the same encrypted API key, bind any group to a Profile, or override per task.
-      </p>
+      <header className="page-header animate-enter">
+        <div>
+          <div className="page-eyebrow">
+            <KeyModelIcon width={14} height={14} />
+            Encrypted Credential Vault
+          </div>
+          <h1 className="page-title">Unified AI API Keys &amp; Models</h1>
+          <p className="page-subtitle">
+            Manage official provider keys (OpenAI, DeepSeek, Gemini, Qwen, NVIDIA NIM) and custom OpenAI-compatible endpoints in one place. Share encrypted keys across model groups, bind to Profiles, or override per task.
+          </p>
+        </div>
+        <button type="button" className="btn secondary" onClick={() => void load()}>
+          <RefreshIcon width={14} height={14} />
+          Refresh
+        </button>
+      </header>
 
-      <form className="card" onSubmit={handleSubmit}>
-        <h3 style={{ marginTop: 0 }}>
-          {editingId
-            ? `Edit AI Key / Model Group (${editingId})`
-            : sourceModelId
-              ? "Add Model Group (Reusing Stored API Key)"
-              : "Add AI API Key & Model Group"}
-        </h3>
+      <form className="card animate-enter delay-1" onSubmit={handleSubmit}>
+        <div className="card-header">
+          <h3 className="card-title">
+            {editingId
+              ? `Edit AI Key / Model Group (${editingId})`
+              : sourceModelId
+                ? "Add Model Group (Reusing Stored API Key)"
+                : "Add AI API Key & Model Group"}
+          </h3>
+          <span className="badge ok">AES-256-GCM Encrypted</span>
+        </div>
+
         <div className="grid">
           {!editingId && models.length > 0 && (
             <div>
-              <label htmlFor="m-source" className="muted">Reuse Stored API Key (optional)</label>
+              <label htmlFor="m-source" className="field-label">Reuse Stored API Key (optional)</label>
               <select
                 id="m-source"
                 className="select"
@@ -187,7 +201,7 @@ export default function ModelsPage() {
             </div>
           )}
           <div>
-            <label htmlFor="m-name" className="muted">Key / Model Alias</label>
+            <label htmlFor="m-name" className="field-label">Key / Model Alias</label>
             <input
               id="m-name"
               className="input"
@@ -198,7 +212,7 @@ export default function ModelsPage() {
             />
           </div>
           <div>
-            <label htmlFor="m-provider" className="muted">Provider (Official / Custom)</label>
+            <label htmlFor="m-provider" className="field-label">Provider (Official / Custom)</label>
             <select
               id="m-provider"
               className="select"
@@ -222,7 +236,7 @@ export default function ModelsPage() {
             </select>
           </div>
           <div>
-            <label htmlFor="m-model" className="muted">Model ID</label>
+            <label htmlFor="m-model" className="field-label">Model ID</label>
             <input
               id="m-model"
               className="input"
@@ -233,7 +247,7 @@ export default function ModelsPage() {
             />
           </div>
           <div>
-            <label htmlFor="m-url" className="muted">
+            <label htmlFor="m-url" className="field-label">
               Base URL {provider === "openai_compatible" ? "(required for custom)" : "(official default or custom proxy)"}
             </label>
             <input
@@ -246,7 +260,7 @@ export default function ModelsPage() {
             />
           </div>
           <div>
-            <label htmlFor="m-key" className="muted">
+            <label htmlFor="m-key" className="field-label">
               API Key{" "}
               {editingId
                 ? "(leave blank to keep existing)"
@@ -271,7 +285,7 @@ export default function ModelsPage() {
             />
           </div>
           <div>
-            <label htmlFor="m-notes" className="muted">Notes (optional)</label>
+            <label htmlFor="m-notes" className="field-label">Notes (optional)</label>
             <input
               id="m-notes"
               className="input"
@@ -281,133 +295,143 @@ export default function ModelsPage() {
             />
           </div>
         </div>
-        <div className="row" style={{ marginTop: 12 }}>
-          {!editingId && (
-            <label className="row" style={{ fontSize: 13 }}>
-              <input type="checkbox" checked={isDefault} onChange={(e) => setIsDefault(e.target.checked)} />
-              Set as global default key
-            </label>
-          )}
-          <button type="submit" className="btn">{editingId ? "Save Changes" : "Add AI Key"}</button>
-          {editingId && (
-            <button type="button" className="btn secondary" onClick={resetForm}>Cancel</button>
-          )}
+
+        <div className="row-between" style={{ marginTop: 16 }}>
+          <div>
+            {!editingId && (
+              <label className="checkbox-row">
+                <input type="checkbox" checked={isDefault} onChange={(e) => setIsDefault(e.target.checked)} />
+                Set as global default key
+              </label>
+            )}
+          </div>
+          <div className="row">
+            {editingId && (
+              <button type="button" className="btn secondary" onClick={resetForm}>Cancel</button>
+            )}
+            <button type="submit" className="btn">{editingId ? "Save Changes" : "Add AI Key"}</button>
+          </div>
         </div>
       </form>
 
-      {message && <div className="card" style={{ borderColor: "var(--ok)" }}>{message}</div>}
-      {error && <div className="card" style={{ borderColor: "var(--err)" }}>{error}</div>}
+      {message && <div className="card card-alert-ok">{message}</div>}
+      {error && <div className="card card-alert-err">{error}</div>}
 
-      <div className="card">
-        <table className="table">
-          <thead>
-            <tr>
-              <th>Alias &amp; ID</th>
-              <th>Type</th>
-              <th>Provider / Model / Endpoint</th>
-              <th>Masked Key</th>
-              <th>Bound Profiles</th>
-              <th>Default</th>
-              <th>Last Test</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {models.length === 0 ? (
+      <div className="card animate-enter delay-2">
+        <div className="card-header">
+          <h3 className="card-title">Configured Model Groups ({models.length})</h3>
+        </div>
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
               <tr>
-                <td colSpan={8} className="muted">No AI API Keys configured yet. Add an official or custom key above.</td>
+                <th>Alias &amp; ID</th>
+                <th>Type</th>
+                <th>Provider / Model / Endpoint</th>
+                <th>Masked Key</th>
+                <th>Bound Profiles</th>
+                <th>Default</th>
+                <th>Last Test</th>
+                <th>Actions</th>
               </tr>
-            ) : (
-              models.map((m) => {
-                const endpointType = classifyModelEndpoint(m);
-                const boundProfiles = profiles.filter((p) => p.defaultModelId === m.id);
-                return (
-                  <tr key={m.id}>
-                    <td>
-                      <div><strong>{m.name}</strong></div>
-                      <div className="muted"><code>{m.id}</code></div>
-                      {m.notes && <div className="muted">{m.notes}</div>}
-                    </td>
-                    <td>
-                      <span className={`badge ${endpointType === "official" ? "ok" : "warn"}`}>
-                        {endpointType === "official" ? "Official" : "Custom"}
-                      </span>
-                    </td>
-                    <td>
-                      <div>{m.provider} / <code>{m.modelName}</code></div>
-                      <div className="muted" style={{ fontSize: 12 }}>
-                        {m.baseUrl ?? getProviderPreset(m.provider).defaultBaseUrl}
-                      </div>
-                    </td>
-                    <td>
-                      <div><code>{m.apiKeyMasked}</code></div>
-                      {m.keyFingerprint && (
-                        <div className="muted" style={{ fontSize: 11 }}>
-                          Key #{m.keyFingerprint.slice(0, 8)}
-                        </div>
-                      )}
-                    </td>
-                    <td>
-                      {boundProfiles.length === 0 ? (
-                        <span className="muted">None</span>
-                      ) : (
-                        boundProfiles.map((p) => (
-                          <div key={p.id}>
-                            <code>{p.name}</code>
-                          </div>
-                        ))
-                      )}
-                    </td>
-                    <td>{m.isDefault ? <span className="badge ok">Global Default</span> : "-"}</td>
-                    <td>
-                      {m.lastTestStatus ? (
-                        <span className={`badge ${m.lastTestStatus === "ok" ? "ok" : "err"}`}>
-                          {m.lastTestStatus}
+            </thead>
+            <tbody>
+              {models.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="muted">No AI API Keys configured yet. Add an official or custom key above.</td>
+                </tr>
+              ) : (
+                models.map((m) => {
+                  const endpointType = classifyModelEndpoint(m);
+                  const boundProfiles = profiles.filter((p) => p.defaultModelId === m.id);
+                  return (
+                    <tr key={m.id}>
+                      <td>
+                        <div><strong>{m.name}</strong></div>
+                        <div className="muted" style={{ marginTop: 2 }}><code>{m.id}</code></div>
+                        {m.notes && <div className="muted" style={{ marginTop: 2 }}>{m.notes}</div>}
+                      </td>
+                      <td>
+                        <span className={`badge ${endpointType === "official" ? "ok" : "warn"}`}>
+                          {endpointType === "official" ? "Official" : "Custom"}
                         </span>
-                      ) : (
-                        <span className="muted">Untested</span>
-                      )}
-                    </td>
-                    <td>
-                      <div className="row">
-                        <button
-                          type="button"
-                          className="btn secondary"
-                          disabled={testingId === m.id}
-                          onClick={() => void handleTest(m.id)}
-                        >
-                          {testingId === m.id ? "Testing..." : "Test"}
-                        </button>
-                        {!m.isDefault && (
+                      </td>
+                      <td>
+                        <div>{m.provider} / <code>{m.modelName}</code></div>
+                        <div className="muted" style={{ fontSize: 12, marginTop: 3 }}>
+                          {m.baseUrl ?? getProviderPreset(m.provider).defaultBaseUrl}
+                        </div>
+                      </td>
+                      <td>
+                        <div><code>{m.apiKeyMasked}</code></div>
+                        {m.keyFingerprint && (
+                          <div className="muted mono" style={{ fontSize: 11, marginTop: 3 }}>
+                            Key #{m.keyFingerprint.slice(0, 8)}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        {boundProfiles.length === 0 ? (
+                          <span className="muted">None</span>
+                        ) : (
+                          boundProfiles.map((p) => (
+                            <div key={p.id}>
+                              <code>{p.name}</code>
+                            </div>
+                          ))
+                        )}
+                      </td>
+                      <td>{m.isDefault ? <span className="badge ok">Global Default</span> : "-"}</td>
+                      <td>
+                        {m.lastTestStatus ? (
+                          <span className={`badge ${m.lastTestStatus === "ok" ? "ok" : "err"}`}>
+                            {m.lastTestStatus}
+                          </span>
+                        ) : (
+                          <span className="muted">Untested</span>
+                        )}
+                      </td>
+                      <td>
+                        <div className="row" style={{ gap: 6 }}>
                           <button
                             type="button"
-                            className="btn secondary"
-                            onClick={() => void apiClient.setDefaultModel(m.id).then(load)}
+                            className="btn secondary sm"
+                            disabled={testingId === m.id}
+                            onClick={() => void handleTest(m.id)}
                           >
-                            Set Default
+                            {testingId === m.id ? "Testing..." : "Test"}
                           </button>
-                        )}
-                        <button type="button" className="btn secondary" onClick={() => startEdit(m)}>
-                          Edit
-                        </button>
-                        <button type="button" className="btn secondary" onClick={() => startCloneWithSameKey(m)}>
-                          Add Model (Same Key)
-                        </button>
-                        <button
-                          type="button"
-                          className="btn danger"
-                          onClick={() => void apiClient.deleteModel(m.id).then(load)}
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
+                          {!m.isDefault && (
+                            <button
+                              type="button"
+                              className="btn secondary sm"
+                              onClick={() => void apiClient.setDefaultModel(m.id).then(load)}
+                            >
+                              Set Default
+                            </button>
+                          )}
+                          <button type="button" className="btn secondary sm" onClick={() => startEdit(m)}>
+                            Edit
+                          </button>
+                          <button type="button" className="btn secondary sm" onClick={() => startCloneWithSameKey(m)}>
+                            Add Model (Same Key)
+                          </button>
+                          <button
+                            type="button"
+                            className="btn danger sm"
+                            onClick={() => void apiClient.deleteModel(m.id).then(load)}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );

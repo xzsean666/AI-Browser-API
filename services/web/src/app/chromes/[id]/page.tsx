@@ -14,6 +14,7 @@ import type {
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { ChromeIcon, RefreshIcon, SparkIcon } from "@/components/Icons";
 import { PromptTemplateBar } from "@/components/PromptTemplateBar";
 import {
   DEFAULT_TASK_ADVANCED,
@@ -25,6 +26,8 @@ import { ApiClientError, apiClient } from "@/lib/api-client";
 import {
   buildCreateTaskPayload,
   describeControlMode,
+  describeTaskStatus,
+  formatBytes,
   getHumanInterventionActions,
   resolveAutoModelSummary,
   toBffArtifactUrl,
@@ -121,7 +124,6 @@ export default function ChromeDetailPage() {
         if (!res.ready && !isWaitingHuman) {
           timer = setTimeout(() => void pollTask(), 1200);
         } else {
-          // Refresh Chrome controlMode & tabs & recent tasks once paused/finished
           const [c, taskList] = await Promise.all([
             apiClient.getChrome(chromeId),
             apiClient.listTasks({ chromeId }),
@@ -252,34 +254,57 @@ export default function ChromeDetailPage() {
   const matchingEngines = engines.filter((eng) => eng.modes.includes(mode));
   const humanUi = activeResult ? getHumanInterventionActions(activeResult.status) : null;
   const screenshotUrl = toBffArtifactUrl(activeResult?.screenshot ?? null);
+  const activeTaskBadge = activeResult ? describeTaskStatus(activeResult.status) : null;
 
   return (
     <div>
-      <h1 style={{ marginTop: 0 }}>Browser GUI &amp; AI Control: {chrome?.name ?? chromeId}</h1>
-      {error && <div className="card" style={{ borderColor: "var(--err)" }}>{error}</div>}
+      <header className="page-header animate-enter">
+        <div>
+          <div className="page-eyebrow">
+            <ChromeIcon width={14} height={14} />
+            GUI Operator Workbench
+          </div>
+          <h1 className="page-title">{chrome?.name ?? chromeId}</h1>
+          <p className="page-subtitle">
+            Live noVNC remote desktop paired with direct AI Browser Operator dispatch and instant human-in-the-loop takeover.
+          </p>
+        </div>
+        <div className="row">
+          <Link href="/chromes" className="btn secondary sm">
+            &larr; All Chromes
+          </Link>
+          <button type="button" className="btn secondary sm" onClick={() => void load()}>
+            <RefreshIcon width={14} height={14} />
+            Refresh
+          </button>
+        </div>
+      </header>
+
+      {error && <div className="card card-alert-err">{error}</div>}
 
       {chrome && (
-        <div className="card">
-          <div className="row" style={{ justifyContent: "space-between" }}>
+        <div className="card animate-enter delay-1">
+          <div className="row-between">
             <div>
-              <div>
-                <strong>Status:</strong>{" "}
+              <div className="row" style={{ gap: 10 }}>
                 <span className={`badge ${chrome.status === "running" ? "ok" : "warn"}`}>
+                  <span className={`status-dot ${chrome.status === "running" ? "pulse" : ""}`} />
                   {chrome.status}
-                </span>{" "}
-                <strong style={{ marginLeft: 12 }}>Control Mode:</strong>{" "}
-                <span className={`badge ${modeInfo?.badgeClass}`}>{modeInfo?.label}</span>
+                </span>
+                <span className={`badge ${modeInfo?.badgeClass}`}>
+                  {modeInfo?.label}
+                </span>
               </div>
-              <div className="muted" style={{ marginTop: 6 }}>
-                ID: <code>{chrome.id}</code> | Profile:{" "}
-                <Link href="/profiles" style={{ color: "var(--accent)" }}>
+              <div className="muted" style={{ marginTop: 10, lineHeight: 1.7 }}>
+                ID: <code>{chrome.id}</code> · Profile:{" "}
+                <Link href="/profiles" className="link-accent">
                   <code>{boundProfile ? `${boundProfile.name} (${chrome.profileId})` : chrome.profileId}</code>
                 </Link>{" "}
-                | Container: <code>{chrome.containerName}</code>
+                · Container: <code>{chrome.containerName}</code>
               </div>
               <div className="muted" style={{ marginTop: 4 }}>
                 Default AI Key: <code>{autoModelSummary}</code>{" "}
-                (<Link href="/models" style={{ color: "var(--accent)" }}>Manage AI Keys</Link>)
+                (<Link href="/models" className="link-accent">Manage AI Keys</Link>)
               </div>
             </div>
 
@@ -332,22 +357,12 @@ export default function ChromeDetailPage() {
                   Human Takeover
                 </button>
               )}
-              <button type="button" className="btn secondary" onClick={() => void load()}>
-                Refresh
-              </button>
             </div>
           </div>
         </div>
       )}
 
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(440px, 1fr))",
-          gap: 16,
-          alignItems: "start",
-        }}
-      >
+      <div className="workbench-split animate-enter delay-2">
         <VncViewer
           chromeId={chromeId}
           isRunning={chrome?.status === "running"}
@@ -355,10 +370,17 @@ export default function ChromeDetailPage() {
         />
 
         <div className="card">
-          <h3 style={{ marginTop: 0 }}>AI Browser Operator (GUI Control)</h3>
-          <p className="muted" style={{ marginTop: 0 }}>
-            Send natural-language AI commands or structured actions directly to this browser while watching the live desktop.
-          </p>
+          <div className="card-header">
+            <div>
+              <h3 className="card-title">
+                <SparkIcon width={17} height={17} style={{ color: "var(--accent-bright)" }} />
+                AI Browser Operator
+              </h3>
+              <p className="muted" style={{ margin: "4px 0 0", fontSize: 12.5 }}>
+                Send natural-language commands or structured actions while watching the live desktop.
+              </p>
+            </div>
+          </div>
 
           <form onSubmit={handleRunAiTask}>
             <PromptTemplateBar
@@ -381,9 +403,10 @@ export default function ChromeDetailPage() {
                 }));
               }}
             />
+
             <div className="grid">
               <div>
-                <label htmlFor="gui-mode" className="muted">Execution Mode</label>
+                <label htmlFor="gui-mode" className="field-label">Execution Mode</label>
                 <select
                   id="gui-mode"
                   className="select"
@@ -399,7 +422,7 @@ export default function ChromeDetailPage() {
               </div>
 
               <div>
-                <label htmlFor="gui-model" className="muted">AI API Key / Model</label>
+                <label htmlFor="gui-model" className="field-label">AI API Key / Model</label>
                 <select
                   id="gui-model"
                   className="select"
@@ -416,7 +439,7 @@ export default function ChromeDetailPage() {
               </div>
 
               <div>
-                <label htmlFor="gui-tab" className="muted">Target Tab</label>
+                <label htmlFor="gui-tab" className="field-label">Target Tab</label>
                 <select
                   id="gui-tab"
                   className="select"
@@ -434,7 +457,7 @@ export default function ChromeDetailPage() {
               </div>
 
               <div>
-                <label htmlFor="gui-engine" className="muted">Engine (optional)</label>
+                <label htmlFor="gui-engine" className="field-label">Engine (optional)</label>
                 <select
                   id="gui-engine"
                   className="select"
@@ -454,7 +477,7 @@ export default function ChromeDetailPage() {
             <div style={{ marginTop: 12 }}>
               {mode === "natural" ? (
                 <div>
-                  <label htmlFor="gui-instruction" className="muted">AI Instruction</label>
+                  <label htmlFor="gui-instruction" className="field-label">AI Instruction</label>
                   <textarea
                     id="gui-instruction"
                     className="textarea"
@@ -467,12 +490,11 @@ export default function ChromeDetailPage() {
                 </div>
               ) : (
                 <div>
-                  <label htmlFor="gui-actions" className="muted">Action DSL JSON</label>
+                  <label htmlFor="gui-actions" className="field-label">Action DSL JSON</label>
                   <textarea
                     id="gui-actions"
-                    className="textarea"
+                    className="textarea mono"
                     rows={6}
-                    style={{ fontFamily: "monospace" }}
                     value={actionsJson}
                     onChange={(e) => setActionsJson(e.target.value)}
                     required
@@ -483,7 +505,7 @@ export default function ChromeDetailPage() {
 
             <TaskAdvancedFields value={advanced} onChange={setAdvanced} />
 
-            <div className="row" style={{ marginTop: 12, justifyContent: "space-between" }}>
+            <div className="row-between" style={{ marginTop: 14 }}>
               <button
                 type="submit"
                 className="btn"
@@ -500,22 +522,19 @@ export default function ChromeDetailPage() {
           {activeResult && (
             <div
               style={{
-                marginTop: 16,
-                paddingTop: 14,
+                marginTop: 18,
+                paddingTop: 16,
                 borderTop: "1px solid var(--border)",
               }}
             >
-              <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-                <div>
-                  <strong>Live Task:</strong>{" "}
-                  <Link href={`/tasks/${activeResult.taskId}`} style={{ color: "var(--accent)" }}>
+              <div className="row-between" style={{ marginBottom: 8 }}>
+                <div className="row" style={{ gap: 8 }}>
+                  <strong>Live Task:</strong>
+                  <Link href={`/tasks/${activeResult.taskId}`} className="link-accent">
                     <code>{activeResult.taskId}</code>
-                  </Link>{" "}
-                  <span
-                    className={`badge ${
-                      activeResult.success ? "ok" : activeResult.error ? "err" : "warn"
-                    }`}
-                  >
+                  </Link>
+                  <span className={`badge ${activeTaskBadge?.badgeClass ?? "warn"}`}>
+                    {activeTaskBadge?.pulse && <span className="status-dot pulse" />}
                     {activeResult.status}
                   </span>
                 </div>
@@ -523,7 +542,7 @@ export default function ChromeDetailPage() {
                   {!activeResult.ready && (
                     <button
                       type="button"
-                      className="btn danger"
+                      className="btn danger sm"
                       disabled={taskActionBusy}
                       onClick={() => void handleTaskIntervention(() => apiClient.cancelTask(activeResult.taskId))}
                     >
@@ -533,20 +552,20 @@ export default function ChromeDetailPage() {
                 </div>
               </div>
 
-              <div className="muted" style={{ marginBottom: 8 }}>
-                Engine: <code>{activeResult.engine}</code> | Model:{" "}
+              <div className="muted" style={{ marginBottom: 10 }}>
+                Engine: <code>{activeResult.engine}</code> · Model:{" "}
                 <code>{activeResult.model ?? "none"}</code>
               </div>
 
               {humanUi?.showResume && (
-                <div className="card" style={{ borderColor: "var(--warn)", marginBottom: 10 }}>
-                  <div style={{ marginBottom: 8 }}>
+                <div className="card card-alert-warn" style={{ marginBottom: 12, padding: 14 }}>
+                  <div style={{ marginBottom: 10 }}>
                     <strong>Waiting for Manual Action</strong> — complete login/CAPTCHA in the remote desktop on the left, then click Resume.
                   </div>
                   <div className="row">
                     <button
                       type="button"
-                      className="btn"
+                      className="btn sm"
                       disabled={taskActionBusy}
                       onClick={() => void handleTaskIntervention(() => apiClient.resumeTask(activeResult.taskId))}
                     >
@@ -554,7 +573,7 @@ export default function ChromeDetailPage() {
                     </button>
                     <button
                       type="button"
-                      className="btn danger"
+                      className="btn danger sm"
                       disabled={taskActionBusy}
                       onClick={() => void handleTaskIntervention(() => apiClient.rejectTask(activeResult.taskId))}
                     >
@@ -565,14 +584,14 @@ export default function ChromeDetailPage() {
               )}
 
               {humanUi?.showApproveReject && (
-                <div className="card" style={{ borderColor: "var(--warn)", marginBottom: 10 }}>
-                  <div style={{ marginBottom: 8 }}>
+                <div className="card card-alert-warn" style={{ marginBottom: 12, padding: 14 }}>
+                  <div style={{ marginBottom: 10 }}>
                     <strong>Sensitive Action Approval Required</strong>
                   </div>
                   <div className="row">
                     <button
                       type="button"
-                      className="btn"
+                      className="btn sm"
                       disabled={taskActionBusy}
                       onClick={() => void handleTaskIntervention(() => apiClient.approveTask(activeResult.taskId))}
                     >
@@ -580,7 +599,7 @@ export default function ChromeDetailPage() {
                     </button>
                     <button
                       type="button"
-                      className="btn danger"
+                      className="btn danger sm"
                       disabled={taskActionBusy}
                       onClick={() => void handleTaskIntervention(() => apiClient.rejectTask(activeResult.taskId))}
                     >
@@ -591,33 +610,31 @@ export default function ChromeDetailPage() {
               )}
 
               {activeResult.error && (
-                <p style={{ color: "var(--err)", fontSize: 13 }}>
+                <p style={{ color: "var(--err-text)", fontSize: 13 }}>
                   <strong>{activeResult.error.code}:</strong> {activeResult.error.message}
                 </p>
               )}
 
-              {activeResult.summary && <p style={{ fontSize: 13 }}>{activeResult.summary}</p>}
+              {activeResult.summary && <p style={{ fontSize: 13.5 }}>{activeResult.summary}</p>}
 
               {activeResult.data !== null && (
-                <pre style={{ overflowX: "auto", fontSize: 12, background: "#0b0f17", padding: 10, borderRadius: 6 }}>
-                  {JSON.stringify(activeResult.data, null, 2)}
-                </pre>
+                <pre>{JSON.stringify(activeResult.data, null, 2)}</pre>
               )}
 
               {screenshotUrl && (
-                <div style={{ marginTop: 8 }}>
+                <div style={{ marginTop: 10 }}>
                   <img
                     src={screenshotUrl}
                     alt="Latest task screenshot"
-                    style={{ maxWidth: "100%", borderRadius: 6, border: "1px solid var(--border)" }}
+                    className="screenshot-frame"
                   />
                 </div>
               )}
 
               {activeResult.executionLog.length > 0 && (
-                <div style={{ marginTop: 8 }}>
+                <div style={{ marginTop: 12 }}>
                   <strong style={{ fontSize: 12 }}>Steps ({activeResult.executionLog.length})</strong>
-                  <ul style={{ margin: "6px 0 0", paddingLeft: 18, fontSize: 12 }} className="muted">
+                  <ul className="step-timeline">
                     {activeResult.executionLog.slice(-6).map((entry) => (
                       <li key={`${entry.step}-${entry.timestamp}`}>
                         #{entry.step} <code>{entry.action}</code> ({entry.status})
@@ -632,9 +649,9 @@ export default function ChromeDetailPage() {
         </div>
       </div>
 
-      <div className="card" style={{ marginTop: 16 }}>
-        <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
-          <h3 style={{ margin: 0 }}>Open Tabs ({tabs.length})</h3>
+      <div className="card animate-enter delay-3" style={{ marginTop: 18 }}>
+        <div className="card-header">
+          <h3 className="card-title">Open Tabs ({tabs.length})</h3>
           <form className="row" onSubmit={handleOpenTab}>
             <input
               className="input"
@@ -643,166 +660,173 @@ export default function ChromeDetailPage() {
               value={newTabUrl}
               onChange={(e) => setNewTabUrl(e.target.value)}
             />
-            <button type="submit" className="btn" disabled={chrome?.status !== "running"}>
+            <button type="submit" className="btn sm" disabled={chrome?.status !== "running"}>
               New Tab
             </button>
           </form>
         </div>
 
-        <table className="table">
-          <thead>
-            <tr>
-              <th>Tab ID</th>
-              <th>Title</th>
-              <th>URL</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {tabs.length === 0 ? (
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
               <tr>
-                <td colSpan={4} className="muted">No open tabs (or Chrome is stopped).</td>
+                <th>Tab ID</th>
+                <th>Title</th>
+                <th>URL</th>
+                <th>Actions</th>
               </tr>
-            ) : (
-              tabs.map((t) => (
-                <tr key={t.targetId}>
-                  <td><code>{t.targetId}</code></td>
-                  <td>{t.title || "(Untitled)"}</td>
-                  <td><code>{t.url}</code></td>
-                  <td>
-                    <button
-                      type="button"
-                      className="btn danger"
-                      onClick={() => void handleCloseTab(t.targetId)}
-                    >
-                      Close
-                    </button>
-                  </td>
+            </thead>
+            <tbody>
+              {tabs.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="muted">No open tabs (or Chrome is stopped).</td>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+              ) : (
+                tabs.map((t) => (
+                  <tr key={t.targetId}>
+                    <td><code>{t.targetId}</code></td>
+                    <td>{t.title || "(Untitled)"}</td>
+                    <td><code>{t.url}</code></td>
+                    <td>
+                      <button
+                        type="button"
+                        className="btn danger sm"
+                        onClick={() => void handleCloseTab(t.targetId)}
+                      >
+                        Close
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
-      <div className="card">
-        <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
-          <h3 style={{ margin: 0 }}>Downloads ({downloads.length})</h3>
+      <div className="card animate-enter delay-3">
+        <div className="card-header">
+          <h3 className="card-title">Downloads ({downloads.length})</h3>
           <button
             type="button"
-            className="btn secondary"
+            className="btn secondary sm"
             onClick={() => void apiClient.listChromeDownloads(chromeId).then(setDownloads).catch(() => {})}
           >
             Refresh Downloads
           </button>
         </div>
-        <table className="table">
-          <thead>
-            <tr>
-              <th>Filename</th>
-              <th>Size</th>
-              <th>Modified</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {downloads.length === 0 ? (
+
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
               <tr>
-                <td colSpan={4} className="muted">No downloaded files in this browser yet.</td>
+                <th>Filename</th>
+                <th>Size</th>
+                <th>Modified</th>
+                <th>Actions</th>
               </tr>
-            ) : (
-              downloads.map((f) => (
-                <tr key={f.filename}>
-                  <td><code>{f.filename}</code></td>
-                  <td>{Math.max(1, Math.round(f.sizeBytes / 1024))} KB</td>
-                  <td className="muted">{f.modifiedAt}</td>
-                  <td className="row">
-                    <a
-                      href={toBffArtifactUrl(f.downloadUrl) ?? "#"}
-                      download={f.filename}
-                      className="btn secondary"
-                    >
-                      Download
-                    </a>
-                    <button
-                      type="button"
-                      className="btn danger"
-                      onClick={() =>
-                        void apiClient
-                          .deleteChromeDownload(chromeId, f.filename)
-                          .then(() => apiClient.listChromeDownloads(chromeId))
-                          .then(setDownloads)
-                          .catch((err) =>
-                            setError(err instanceof ApiClientError ? err.message : "Failed to delete file"),
-                          )
-                      }
-                    >
-                      Delete
-                    </button>
-                  </td>
+            </thead>
+            <tbody>
+              {downloads.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="muted">No downloaded files in this browser yet.</td>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+              ) : (
+                downloads.map((f) => (
+                  <tr key={f.filename}>
+                    <td><code>{f.filename}</code></td>
+                    <td>{formatBytes(f.sizeBytes)}</td>
+                    <td className="muted">{f.modifiedAt}</td>
+                    <td>
+                      <div className="row" style={{ gap: 6 }}>
+                        <a
+                          href={toBffArtifactUrl(f.downloadUrl) ?? "#"}
+                          download={f.filename}
+                          className="btn secondary sm"
+                        >
+                          Download
+                        </a>
+                        <button
+                          type="button"
+                          className="btn danger sm"
+                          onClick={() =>
+                            void apiClient
+                              .deleteChromeDownload(chromeId, f.filename)
+                              .then(() => apiClient.listChromeDownloads(chromeId))
+                              .then(setDownloads)
+                              .catch((err) =>
+                                setError(err instanceof ApiClientError ? err.message : "Failed to delete file"),
+                              )
+                          }
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
-      <div className="card">
-        <h3 style={{ marginTop: 0 }}>Recent AI Tasks on This Browser</h3>
-        <table className="table">
-          <thead>
-            <tr>
-              <th>Task ID</th>
-              <th>Status</th>
-              <th>Mode / Engine</th>
-              <th>Model</th>
-              <th>Step</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {recentTasks.length === 0 ? (
+      <div className="card animate-enter delay-4">
+        <div className="card-header">
+          <h3 className="card-title">Recent AI Tasks on This Browser</h3>
+        </div>
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
               <tr>
-                <td colSpan={6} className="muted">No tasks run on this browser yet.</td>
+                <th>Task ID</th>
+                <th>Status</th>
+                <th>Mode / Engine</th>
+                <th>Model</th>
+                <th>Step</th>
+                <th>Actions</th>
               </tr>
-            ) : (
-              recentTasks.map((t) => (
-                <tr key={t.taskId}>
-                  <td>
-                    <Link href={`/tasks/${t.taskId}`} style={{ color: "var(--accent)" }}>
-                      <code>{t.taskId}</code>
-                    </Link>
-                  </td>
-                  <td>
-                    <span
-                      className={`badge ${
-                        t.status === "success"
-                          ? "ok"
-                          : t.status === "failed" || t.status === "timeout"
-                            ? "err"
-                            : "warn"
-                      }`}
-                    >
-                      {t.status}
-                    </span>
-                  </td>
-                  <td>{t.mode} / {t.engine}</td>
-                  <td><code>{t.model ?? "-"}</code></td>
-                  <td className="muted">{t.currentStep ?? "-"}</td>
-                  <td>
-                    <button
-                      type="button"
-                      className="btn secondary"
-                      onClick={() => setActiveTaskId(t.taskId)}
-                    >
-                      Inspect Here
-                    </button>
-                  </td>
+            </thead>
+            <tbody>
+              {recentTasks.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="muted">No tasks run on this browser yet.</td>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+              ) : (
+                recentTasks.map((t) => {
+                  const st = describeTaskStatus(t.status);
+                  return (
+                    <tr key={t.taskId}>
+                      <td>
+                        <Link href={`/tasks/${t.taskId}`} className="link-accent">
+                          <code>{t.taskId}</code>
+                        </Link>
+                      </td>
+                      <td>
+                        <span className={`badge ${st.badgeClass}`}>
+                          {st.pulse && <span className="status-dot pulse" />}
+                          {t.status}
+                        </span>
+                      </td>
+                      <td>{t.mode} / {t.engine}</td>
+                      <td><code>{t.model ?? "-"}</code></td>
+                      <td className="muted">{t.currentStep ?? "-"}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn secondary sm"
+                          onClick={() => setActiveTaskId(t.taskId)}
+                        >
+                          Inspect Here
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );

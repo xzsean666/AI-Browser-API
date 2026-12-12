@@ -3,6 +3,7 @@
 import type { ModelDto, ProfileDto } from "@ai-browser/contracts";
 import Link from "next/link";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { ProfileIcon, RefreshIcon } from "@/components/Icons";
 import { ApiClientError, apiClient } from "@/lib/api-client";
 
 export default function ProfilesPage() {
@@ -81,17 +82,33 @@ export default function ProfilesPage() {
 
   return (
     <div>
-      <h1 style={{ marginTop: 0 }}>Persistent Profiles &amp; AI Key Binding</h1>
-      <p className="muted">
-        Each Profile owns an isolated persistent directory under <code>./data/browsers/&lt;browserType&gt;/profiles/&lt;id&gt;</code> retaining cookies, LocalStorage, and site logins across browser rebuilds. You can also assign a dedicated AI API Key per Profile (managed in{" "}
-        <Link href="/models" style={{ color: "var(--accent)" }}>AI Keys / Models</Link>).
-      </p>
+      <header className="page-header animate-enter">
+        <div>
+          <div className="page-eyebrow">
+            <ProfileIcon width={14} height={14} />
+            Identity &amp; Storage
+          </div>
+          <h1 className="page-title">Persistent Profiles &amp; AI Key Binding</h1>
+          <p className="page-subtitle">
+            Each Profile owns an isolated persistent directory under{" "}
+            <code>./data/browsers/&lt;browserType&gt;/profiles/&lt;id&gt;</code> retaining cookies, LocalStorage, and site logins across browser rebuilds. Assign a dedicated AI Key per Profile (managed in{" "}
+            <Link href="/models" className="link-accent">AI Keys / Models</Link>).
+          </p>
+        </div>
+        <button type="button" className="btn secondary" onClick={() => void load()}>
+          <RefreshIcon width={14} height={14} />
+          Refresh
+        </button>
+      </header>
 
-      <form className="card" onSubmit={handleCreate}>
-        <h3 style={{ marginTop: 0 }}>Create Blank Profile</h3>
+      <form className="card animate-enter delay-1" onSubmit={handleCreate}>
+        <div className="card-header">
+          <h3 className="card-title">Create Blank Profile</h3>
+          <span className="badge">Survives Container Rebuild</span>
+        </div>
         <div className="grid">
           <div>
-            <label htmlFor="profile-name" className="muted">
+            <label htmlFor="profile-name" className="field-label">
               Profile Name
             </label>
             <input
@@ -104,7 +121,7 @@ export default function ProfilesPage() {
             />
           </div>
           <div>
-            <label htmlFor="profile-model" className="muted">
+            <label htmlFor="profile-model" className="field-label">
               Dedicated AI API Key (optional)
             </label>
             <select
@@ -122,7 +139,7 @@ export default function ProfilesPage() {
             </select>
           </div>
           <div>
-            <label htmlFor="profile-notes" className="muted">
+            <label htmlFor="profile-notes" className="field-label">
               Notes (optional)
             </label>
             <input
@@ -134,81 +151,94 @@ export default function ProfilesPage() {
             />
           </div>
         </div>
-        <div style={{ marginTop: 12 }}>
+        <div style={{ marginTop: 14 }}>
           <button type="submit" className="btn">
             Create Profile
           </button>
         </div>
       </form>
 
-      {error && <div className="card" style={{ borderColor: "var(--err)" }}>{error}</div>}
+      {error && <div className="card card-alert-err">{error}</div>}
 
-      <div className="card">
-        <table className="table">
-          <thead>
-            <tr>
-              <th>ID</th>
-              <th>Name</th>
-              <th>Browser</th>
-              <th>Storage Path</th>
-              <th>Assigned AI API Key</th>
-              <th>Status</th>
-              <th>Bound Chrome</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading ? (
+      <div className="card animate-enter delay-2">
+        <div className="card-header">
+          <h3 className="card-title">Stored Profiles ({profiles.length})</h3>
+        </div>
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
               <tr>
-                <td colSpan={8} className="muted">Loading...</td>
+                <th>ID</th>
+                <th>Name</th>
+                <th>Browser</th>
+                <th>Storage Path</th>
+                <th>Assigned AI API Key</th>
+                <th>Status</th>
+                <th>Bound Chrome</th>
+                <th>Actions</th>
               </tr>
-            ) : profiles.length === 0 ? (
-              <tr>
-                <td colSpan={8} className="muted">No profiles created yet.</td>
-              </tr>
-            ) : (
-              profiles.map((p) => (
-                <tr key={p.id}>
-                  <td><code>{p.id}</code></td>
-                  <td>{p.name}</td>
-                  <td><code>{p.browserType ?? "chrome"}</code></td>
-                  <td><code>{p.storagePath ?? p.volumeName}</code></td>
-                  <td>
-                    <select
-                      aria-label={`AI API Key for ${p.name}`}
-                      className="select"
-                      style={{ minWidth: 210 }}
-                      disabled={savingId === p.id}
-                      value={p.defaultModelId ?? ""}
-                      onChange={(e) => void handleChangeModelBinding(p.id, e.target.value)}
-                    >
-                      <option value="">Global Default</option>
-                      {models.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name} ({m.provider}/{m.modelName})
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td>
-                    <span className={`badge ${p.boundChromeId ? "warn" : "ok"}`}>{p.status}</span>
-                  </td>
-                  <td>{p.boundChromeId ? <code>{p.boundChromeId}</code> : <span className="muted">Unbound</span>}</td>
-                  <td>
-                    <button
-                      type="button"
-                      className="btn danger"
-                      disabled={Boolean(p.boundChromeId)}
-                      onClick={() => handleDelete(p.id)}
-                    >
-                      Delete
-                    </button>
-                  </td>
+            </thead>
+            <tbody>
+              {loading ? (
+                <tr>
+                  <td colSpan={8} className="muted">Loading...</td>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+              ) : profiles.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="muted">No profiles created yet.</td>
+                </tr>
+              ) : (
+                profiles.map((p) => (
+                  <tr key={p.id}>
+                    <td><code>{p.id}</code></td>
+                    <td><strong>{p.name}</strong></td>
+                    <td><code>{p.browserType ?? "chrome"}</code></td>
+                    <td><code>{p.storagePath ?? p.volumeName}</code></td>
+                    <td>
+                      <select
+                        aria-label={`AI API Key for ${p.name}`}
+                        className="select"
+                        style={{ minWidth: 210 }}
+                        disabled={savingId === p.id}
+                        value={p.defaultModelId ?? ""}
+                        onChange={(e) => void handleChangeModelBinding(p.id, e.target.value)}
+                      >
+                        <option value="">Global Default</option>
+                        {models.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name} ({m.provider}/{m.modelName})
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <span className={`badge ${p.boundChromeId ? "warn" : "ok"}`}>{p.status}</span>
+                    </td>
+                    <td>
+                      {p.boundChromeId ? (
+                        <Link href={`/chromes/${p.boundChromeId}`} className="link-accent">
+                          <code>{p.boundChromeId}</code>
+                        </Link>
+                      ) : (
+                        <span className="muted">Unbound</span>
+                      )}
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="btn danger sm"
+                        disabled={Boolean(p.boundChromeId)}
+                        onClick={() => handleDelete(p.id)}
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );

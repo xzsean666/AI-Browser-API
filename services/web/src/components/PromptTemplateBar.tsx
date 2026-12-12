@@ -9,6 +9,7 @@ import {
 } from "@ai-browser/contracts";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { SparkIcon } from "@/components/Icons";
 import { ApiClientError, apiClient } from "@/lib/api-client";
 
 export interface PromptTemplateBarProps {
@@ -124,29 +125,21 @@ export function PromptTemplateBar({
   }
 
   return (
-    <div
-      style={{
-        padding: "10px 12px",
-        borderRadius: 8,
-        border: "1px solid var(--border)",
-        background: "#0e1420",
-        marginBottom: 12,
-      }}
-    >
-      <div className="row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
-        <span className="muted" style={{ fontWeight: 600 }}>
+    <div className="subpanel">
+      <div className="row-between" style={{ marginBottom: 8 }}>
+        <span className="row" style={{ gap: 6, fontSize: 12, fontWeight: 600, color: "var(--text-secondary)" }}>
+          <SparkIcon width={14} height={14} style={{ color: "var(--accent-bright)" }} />
           Prompt Quick Templates
         </span>
-        <div className="row">
+        <div className="row" style={{ gap: 8 }}>
           <button
             type="button"
-            className="btn secondary"
-            style={{ padding: "4px 10px", fontSize: 12 }}
+            className="btn secondary sm"
             onClick={() => setShowSave((v) => !v)}
           >
             {showSave ? "Close Save" : "+ Save Current"}
           </button>
-          <Link href="/templates" className="muted" style={{ color: "var(--accent)", fontSize: 12 }}>
+          <Link href="/templates" className="link-accent" style={{ fontSize: 12, fontWeight: 500 }}>
             Manage All
           </Link>
         </div>
@@ -178,10 +171,10 @@ export function PromptTemplateBar({
       </div>
 
       {selected && activeVars.length > 0 && (
-        <div className="grid" style={{ marginTop: 8, gap: 8 }}>
+        <div className="grid" style={{ marginTop: 10, gap: 10 }}>
           {activeVars.map((varName) => (
             <div key={varName}>
-              <label className="muted" style={{ fontSize: 11 }}>
+              <label className="field-label" style={{ fontFamily: "var(--font-mono)", fontSize: 11 }}>
                 {`{{${varName}}}`}
               </label>
               <input
@@ -198,7 +191,7 @@ export function PromptTemplateBar({
       )}
 
       {showSave && (
-        <div className="row" style={{ marginTop: 8 }}>
+        <div className="row" style={{ marginTop: 10 }}>
           <input
             className="input"
             style={{ flex: 1 }}
@@ -222,7 +215,7 @@ export function PromptTemplateBar({
       )}
 
       {feedback && (
-        <div className="muted" style={{ marginTop: 6, fontSize: 12, color: "var(--ok)" }}>
+        <div style={{ marginTop: 8, fontSize: 12, color: "var(--ok-text)" }}>
           {feedback}
         </div>
       )}

@@ -2,6 +2,7 @@
 
 import type { ChromeControlMode } from "@ai-browser/contracts";
 import { useEffect, useRef, useState } from "react";
+import { ChromeIcon } from "@/components/Icons";
 import { ApiClientError, apiClient } from "@/lib/api-client";
 
 export function buildVncWebSocketUrl(
@@ -105,7 +106,13 @@ export function VncViewer({
       });
     } catch (err) {
       setStatus("error");
-      setError(err instanceof ApiClientError ? err.message : (err instanceof Error ? err.message : "Failed to connect VNC"));
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "Failed to connect VNC",
+      );
     }
   }
 
@@ -135,23 +142,41 @@ export function VncViewer({
     }
   }
 
+  const statusBadgeClass =
+    status === "connected"
+      ? "ok"
+      : status === "error"
+        ? "err"
+        : status === "connecting"
+          ? "accent"
+          : "";
+
   return (
     <div ref={cardRef} className="card">
-      <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
+      <div className="card-header">
         <div>
-          <h3 style={{ margin: 0 }}>Remote Desktop (noVNC)</h3>
-          <span className="muted">
-            Authenticated via 60s single-use ticket. Status: <strong>{status}</strong>
-          </span>
+          <div className="row" style={{ gap: 10 }}>
+            <h3 className="card-title">
+              <ChromeIcon width={18} height={18} style={{ color: "var(--accent-bright)" }} />
+              Remote Desktop (noVNC)
+            </h3>
+            <span className={`badge ${statusBadgeClass}`}>
+              <span className={`status-dot ${status === "connected" || status === "connecting" ? "pulse" : ""}`} />
+              {status}
+            </span>
+          </div>
+          <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+            Authenticated via 60s single-use WebSocket ticket
+          </div>
         </div>
         <div className="row">
           {status === "connected" && (
-            <button type="button" className="btn secondary" onClick={handleToggleFullscreen}>
+            <button type="button" className="btn secondary sm" onClick={handleToggleFullscreen}>
               Fullscreen
             </button>
           )}
           {status === "connected" || status === "connecting" ? (
-            <button type="button" className="btn secondary" onClick={handleDisconnect}>
+            <button type="button" className="btn secondary sm" onClick={handleDisconnect}>
               Disconnect
             </button>
           ) : (
@@ -168,15 +193,19 @@ export function VncViewer({
       </div>
 
       {controlMode && controlMode === "idle" && status === "connected" && (
-        <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
-          Tip: Click <strong>Human Takeover</strong> above before typing sensitive passwords or OTPs so queued AI tasks wait until you release control.
-        </p>
+        <div className="subpanel" style={{ borderColor: "rgba(245, 158, 11, 0.35)", marginBottom: 10 }}>
+          <span className="muted" style={{ fontSize: 12 }}>
+            Tip: Click <strong style={{ color: "var(--warn-text)" }}>Human Takeover</strong> above before typing sensitive passwords or OTPs so queued AI tasks wait until you release control.
+          </span>
+        </div>
       )}
 
-      {error && <p style={{ color: "var(--err)", fontSize: 13 }}>{error}</p>}
+      {error && (
+        <p style={{ color: "var(--err-text)", fontSize: 13, marginTop: 0 }}>{error}</p>
+      )}
 
       {status === "connected" && (
-        <div className="row" style={{ marginBottom: 8 }}>
+        <div className="row" style={{ marginBottom: 10 }}>
           <input
             className="input"
             placeholder="Paste text / password / OTP to remote clipboard..."
@@ -189,27 +218,25 @@ export function VncViewer({
           </button>
         </div>
       )}
-      {clipHint && <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>{clipHint}</p>}
+      {clipHint && (
+        <p style={{ color: "var(--ok-text)", fontSize: 12, marginTop: 0 }}>{clipHint}</p>
+      )}
 
-      <div
-        ref={screenRef}
-        style={{
-          minHeight: 460,
-          background: "#05070c",
-          border: "1px solid var(--border)",
-          borderRadius: 8,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          overflow: "hidden",
-        }}
-      >
+      <div ref={screenRef} className="vnc-viewport">
         {status === "disconnected" && (
-          <span className="muted">
-            {isRunning
-              ? "Click 'Open Remote Desktop' to connect and manually log in or take over."
-              : "Start this Chrome container to enable remote desktop."}
-          </span>
+          <div className="vnc-placeholder">
+            <div style={{ color: "var(--accent-bright)", marginBottom: 8 }}>
+              <ChromeIcon width={32} height={32} />
+            </div>
+            <div style={{ fontWeight: 600, marginBottom: 6, color: "var(--text)" }}>
+              {isRunning ? "Remote Desktop Ready" : "Container Stopped"}
+            </div>
+            <span className="muted">
+              {isRunning
+                ? "Click 'Open Remote Desktop' to connect via single-use ticket and manually log in or take over."
+                : "Start this Chrome container to enable remote desktop."}
+            </span>
+          </div>
         )}
       </div>
     </div>

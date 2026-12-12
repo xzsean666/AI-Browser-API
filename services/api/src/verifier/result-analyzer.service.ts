@@ -209,15 +209,27 @@ export class ResultAnalyzerService {
       (a) => a.type === "screenshot" && a.contentBase64.length > 0,
     );
 
+    const stepEntries = (engineResponse.executionLog ?? []).filter(
+      (s) => s.detail || s.status !== "ok",
+    );
+    const selectedSteps =
+      stepEntries.length <= 24
+        ? stepEntries
+        : [...stepEntries.slice(0, 12), ...stepEntries.slice(-12)];
+    const recentSteps = selectedSteps
+      .map((s) => `#${s.step} ${s.action} (${s.status})${s.detail ? `: ${s.detail.slice(0, 100)}` : ""}`)
+      .join(" | ");
+
     const promptText = [
       "Evaluate whether the browser automation task truly achieved its goal.",
       `Goal: ${instruction ?? "Complete the requested browser workflow"}`,
       `Final URL: ${engineResponse.finalUrl ?? "unknown"}`,
       `Page Title: ${engineResponse.pageTitle ?? "unknown"}`,
-      `Engine Summary: ${engineResponse.summary ?? ""}`,
+      `Engine Summary: ${(engineResponse.summary ?? "").slice(0, 2000)}`,
       ...(engineResponse.data != null || extractionSchema
-        ? [`Extracted Data: ${JSON.stringify(engineResponse.data ?? null)}`]
+        ? [`Extracted Data: ${JSON.stringify(engineResponse.data ?? null).slice(0, 2000)}`]
         : []),
+      ...(recentSteps ? [`Execution Steps: ${recentSteps.slice(0, 1500)}`] : []),
       `Page Text Snippet: ${(engineResponse.pageTextSnippet ?? "").slice(0, 1500)}`,
       'Respond strictly with JSON: {"passed": boolean, "confidence": number, "reason": string, "errorCode": string | null}',
     ].join("\n");
@@ -245,7 +257,7 @@ export class ResultAnalyzerService {
       let reply;
       try {
         reply = await client.chatCompletion(model, verifierMessages, {
-          maxTokens: 4096,
+          maxTokens: 8192,
           temperature: 0,
           responseFormatJson: true,
         });
@@ -264,7 +276,7 @@ export class ResultAnalyzerService {
         reply = await client.chatCompletion(
           model,
           [verifierMessages[0]!, { role: "user", content: promptText }],
-          { maxTokens: 4096, temperature: 0, responseFormatJson: true },
+          { maxTokens: 8192, temperature: 0, responseFormatJson: true },
         );
       }
 

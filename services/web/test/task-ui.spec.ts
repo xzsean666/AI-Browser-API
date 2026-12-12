@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   buildUpdateModelPayload,
   classifyModelEndpoint,
+  describeTaskStatus,
+  formatBytes,
+  formatShortTimestamp,
   getHumanInterventionActions,
   getProviderPreset,
   resolveAutoModelSummary,
@@ -133,5 +136,21 @@ describe("Task & Model UI Helpers", () => {
       ],
     );
     expect(summary).toBe("Auto (Profile Key: NVIDIA NIM — nvidia/meta/llama-3.3-70b-instruct)");
+  });
+
+  it("formats task status badges, byte sizes, and short timestamps cleanly", () => {
+    expect(describeTaskStatus("running")).toEqual({ badgeClass: "accent", pulse: true });
+    expect(describeTaskStatus("success")).toEqual({ badgeClass: "ok", pulse: false });
+    expect(describeTaskStatus("failed")).toEqual({ badgeClass: "err", pulse: false });
+    expect(describeTaskStatus("waiting_human")).toEqual({ badgeClass: "warn", pulse: true });
+    expect(describeTaskStatus("queued")).toEqual({ badgeClass: "warn", pulse: false });
+
+    expect(formatBytes(0)).toBe("0 B");
+    expect(formatBytes(512)).toBe("512 B");
+    expect(formatBytes(2048)).toBe("2 KB");
+    expect(formatBytes(2 * 1024 * 1024)).toBe("2.00 MB");
+
+    expect(formatShortTimestamp("2026-12-12T08:30:15.123Z")).toBe("2026-12-12 08:30:15");
+    expect(formatShortTimestamp("invalid-date")).toBe("invalid-date");
   });
 });

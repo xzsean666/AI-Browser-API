@@ -9,6 +9,7 @@ import type {
   VerificationMode,
 } from "@ai-browser/contracts";
 import { type FormEvent, useState } from "react";
+import { TaskIcon } from "@/components/Icons";
 import { PromptTemplateBar } from "@/components/PromptTemplateBar";
 import { ApiClientError, apiClient } from "@/lib/api-client";
 import { buildCreateTaskPayload, resolveAutoModelSummary } from "@/lib/ui-helpers";
@@ -43,77 +44,79 @@ export function TaskAdvancedFields({
   onChange: (next: TaskAdvancedState) => void;
 }) {
   return (
-    <details style={{ marginTop: 10 }}>
-      <summary className="muted" style={{ cursor: "pointer", userSelect: "none" }}>
+    <details style={{ marginTop: 12 }}>
+      <summary className="disclosure-summary">
         Advanced Execution &amp; Verification Options
       </summary>
-      <div className="grid" style={{ marginTop: 10 }}>
-        <div>
-          <label className="muted">Model ID Override (optional)</label>
-          <input
-            className="input"
-            placeholder="e.g. nvidia/nemotron-3.5-lightning-30b-a3b"
-            value={value.modelName}
-            onChange={(e) => onChange({ ...value, modelName: e.target.value })}
-          />
+      <div className="subpanel" style={{ marginTop: 10, marginBottom: 0 }}>
+        <div className="grid">
+          <div>
+            <label className="field-label">Model ID Override (optional)</label>
+            <input
+              className="input"
+              placeholder="e.g. nvidia/nemotron-3.5-lightning-30b-a3b"
+              value={value.modelName}
+              onChange={(e) => onChange({ ...value, modelName: e.target.value })}
+            />
+          </div>
+          <div>
+            <label className="field-label">Timeout (ms)</label>
+            <input
+              type="number"
+              min={1000}
+              max={1800000}
+              className="input"
+              value={value.timeoutMs}
+              onChange={(e) => onChange({ ...value, timeoutMs: Number(e.target.value) })}
+            />
+          </div>
+          <div>
+            <label className="field-label">Max Steps</label>
+            <input
+              type="number"
+              min={1}
+              max={200}
+              className="input"
+              value={value.maxSteps}
+              onChange={(e) => onChange({ ...value, maxSteps: Number(e.target.value) })}
+            />
+          </div>
+          <div>
+            <label className="field-label">Verification Mode</label>
+            <select
+              className="select"
+              value={value.verificationMode}
+              onChange={(e) =>
+                onChange({ ...value, verificationMode: e.target.value as VerificationMode | "" })
+              }
+            >
+              <option value="">Auto (rule / hybrid)</option>
+              <option value="rule">rule</option>
+              <option value="llm">llm</option>
+              <option value="hybrid">hybrid</option>
+            </select>
+          </div>
+          <div>
+            <label className="field-label">Sensitive Keywords (comma-separated)</label>
+            <input
+              className="input"
+              placeholder="pay, submit, delete"
+              value={value.sensitiveActionsText}
+              onChange={(e) => onChange({ ...value, sensitiveActionsText: e.target.value })}
+            />
+          </div>
+          <div>
+            <label className="field-label">Webhook Callback URL (optional)</label>
+            <input
+              className="input"
+              placeholder="https://hooks.example.com/ai-browser"
+              value={value.webhookUrl}
+              onChange={(e) => onChange({ ...value, webhookUrl: e.target.value })}
+            />
+          </div>
         </div>
-        <div>
-          <label className="muted">Timeout (ms)</label>
-          <input
-            type="number"
-            min={1000}
-            max={1800000}
-            className="input"
-            value={value.timeoutMs}
-            onChange={(e) => onChange({ ...value, timeoutMs: Number(e.target.value) })}
-          />
-        </div>
-        <div>
-          <label className="muted">Max Steps</label>
-          <input
-            type="number"
-            min={1}
-            max={200}
-            className="input"
-            value={value.maxSteps}
-            onChange={(e) => onChange({ ...value, maxSteps: Number(e.target.value) })}
-          />
-        </div>
-        <div>
-          <label className="muted">Verification Mode</label>
-          <select
-            className="select"
-            value={value.verificationMode}
-            onChange={(e) =>
-              onChange({ ...value, verificationMode: e.target.value as VerificationMode | "" })
-            }
-          >
-            <option value="">Auto (rule / hybrid)</option>
-            <option value="rule">rule</option>
-            <option value="llm">llm</option>
-            <option value="hybrid">hybrid</option>
-          </select>
-        </div>
-        <div>
-          <label className="muted">Sensitive Keywords (comma-separated)</label>
-          <input
-            className="input"
-            placeholder="pay, submit, delete"
-            value={value.sensitiveActionsText}
-            onChange={(e) => onChange({ ...value, sensitiveActionsText: e.target.value })}
-          />
-        </div>
-        <div>
-          <label className="muted">Webhook Callback URL (optional)</label>
-          <input
-            className="input"
-            placeholder="https://hooks.example.com/ai-browser"
-            value={value.webhookUrl}
-            onChange={(e) => onChange({ ...value, webhookUrl: e.target.value })}
-          />
-        </div>
-        <div className="row" style={{ paddingTop: 18 }}>
-          <label className="row" style={{ fontSize: 13 }}>
+        <div style={{ marginTop: 12 }}>
+          <label className="checkbox-row">
             <input
               type="checkbox"
               checked={value.strictVerification}
@@ -206,8 +209,14 @@ export function TaskSubmitForm({
   }
 
   return (
-    <form className="card" onSubmit={handleSubmit}>
-      <h3 style={{ marginTop: 0 }}>Submit Async Task (202 Accepted)</h3>
+    <form className="card animate-enter" onSubmit={handleSubmit}>
+      <div className="card-header">
+        <h3 className="card-title">
+          <TaskIcon width={18} height={18} style={{ color: "var(--accent-bright)" }} />
+          Dispatch Async Task
+        </h3>
+        <span className="badge accent">202 Accepted · Non-blocking Queue</span>
+      </div>
 
       <PromptTemplateBar
         mode={mode}
@@ -232,7 +241,7 @@ export function TaskSubmitForm({
 
       <div className="grid">
         <div>
-          <label htmlFor="task-chrome" className="muted">
+          <label htmlFor="task-chrome" className="field-label">
             Target Chrome
           </label>
           <select
@@ -255,7 +264,7 @@ export function TaskSubmitForm({
         </div>
 
         <div>
-          <label htmlFor="task-mode" className="muted">
+          <label htmlFor="task-mode" className="field-label">
             Execution Mode
           </label>
           <select
@@ -273,7 +282,7 @@ export function TaskSubmitForm({
         </div>
 
         <div>
-          <label htmlFor="task-engine" className="muted">
+          <label htmlFor="task-engine" className="field-label">
             Engine (optional)
           </label>
           <select
@@ -292,7 +301,7 @@ export function TaskSubmitForm({
         </div>
 
         <div>
-          <label htmlFor="task-model" className="muted">
+          <label htmlFor="task-model" className="field-label">
             AI API Key / Model (optional)
           </label>
           <select
@@ -311,7 +320,7 @@ export function TaskSubmitForm({
         </div>
 
         <div>
-          <label htmlFor="task-tab" className="muted">
+          <label htmlFor="task-tab" className="field-label">
             Tab ID (optional)
           </label>
           <input
@@ -324,7 +333,7 @@ export function TaskSubmitForm({
         </div>
 
         <div>
-          <label htmlFor="task-priority" className="muted">
+          <label htmlFor="task-priority" className="field-label">
             Priority (0-100)
           </label>
           <input
@@ -339,7 +348,7 @@ export function TaskSubmitForm({
         </div>
 
         <div>
-          <label htmlFor="task-idempotency" className="muted">
+          <label htmlFor="task-idempotency" className="field-label">
             Idempotency Key (optional)
           </label>
           <input
@@ -352,10 +361,10 @@ export function TaskSubmitForm({
         </div>
       </div>
 
-      <div style={{ marginTop: 12 }}>
+      <div style={{ marginTop: 14 }}>
         {mode === "natural" ? (
           <div>
-            <label htmlFor="task-instruction" className="muted">
+            <label htmlFor="task-instruction" className="field-label">
               Natural Language Instruction
             </label>
             <textarea
@@ -370,14 +379,13 @@ export function TaskSubmitForm({
           </div>
         ) : (
           <div>
-            <label htmlFor="task-actions" className="muted">
+            <label htmlFor="task-actions" className="field-label">
               Action DSL v1 JSON Array
             </label>
             <textarea
               id="task-actions"
-              className="textarea"
+              className="textarea mono"
               rows={7}
-              style={{ fontFamily: "monospace" }}
               value={actionsJson}
               onChange={(e) => setActionsJson(e.target.value)}
               required
@@ -386,13 +394,15 @@ export function TaskSubmitForm({
         )}
       </div>
 
-      {error && <p style={{ color: "var(--err)", fontSize: 13 }}>{error}</p>}
+      {error && (
+        <p style={{ color: "var(--err-text)", fontSize: 13, marginTop: 10 }}>{error}</p>
+      )}
 
       <TaskAdvancedFields value={advanced} onChange={setAdvanced} />
 
-      <div style={{ marginTop: 12 }}>
+      <div className="row" style={{ marginTop: 16 }}>
         <button type="submit" className="btn" disabled={submitting || chromes.length === 0}>
-          {submitting ? "Submitting..." : "Enqueue Task"}
+          {submitting ? "Dispatching..." : "Enqueue Task"}
         </button>
       </div>
     </form>
