@@ -2,9 +2,11 @@ import { Inject, Injectable, Optional } from "@nestjs/common";
 import {
   EngineExecuteResponseSchema,
   EngineHealthResponseSchema,
+  EngineProgressResponseSchema,
   type EngineExecuteRequest,
   type EngineExecuteResponse,
   type EngineHealthResponse,
+  type EngineProgressResponse,
 } from "@ai-browser/contracts";
 import type { ApiConfig } from "../app.module";
 import { AppHttpException } from "../common/http-exception.filter";
@@ -99,6 +101,30 @@ export class EngineDispatcherClient {
         { engineUrl: base },
         true,
       );
+    }
+  }
+
+  async getProgress(
+    engineUrl: string,
+    taskId: string,
+    fetchImpl: typeof fetch = fetch,
+  ): Promise<EngineProgressResponse | null> {
+    const base = engineUrl.replace(/\/+$/, "");
+    try {
+      const response = await fetchImpl(
+        `${base}/v1/tasks/${encodeURIComponent(taskId)}/progress`,
+        {
+          method: "GET",
+          headers: { "X-Internal-Token": this.internalToken },
+          signal: AbortSignal.timeout(2_500),
+        },
+      );
+      if (!response.ok) return null;
+      const json = await response.json();
+      const parsed = EngineProgressResponseSchema.safeParse(json);
+      return parsed.success ? parsed.data : null;
+    } catch {
+      return null;
     }
   }
 

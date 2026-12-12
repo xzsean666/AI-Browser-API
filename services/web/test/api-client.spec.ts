@@ -57,5 +57,7 @@ describe("BrowserApiClient", () => {
     expect(templates).toEqual([]);
     const downloads = await client.listChromeDownloads("chr_1");
     expect(downloads).toEqual([]);
+    const schedules = await client.listSchedules();
+    expect(schedules).toEqual([]);
   });
 });

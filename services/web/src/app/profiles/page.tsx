@@ -5,6 +5,7 @@ import Link from "next/link";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { ProfileIcon, RefreshIcon } from "@/components/Icons";
 import { ApiClientError, apiClient } from "@/lib/api-client";
+import { formatModelOptionLabel } from "@/lib/ui-helpers";
 
 export default function ProfilesPage() {
   const [profiles, setProfiles] = useState<ProfileDto[]>([]);
@@ -136,7 +137,7 @@ export default function ProfilesPage() {
               <option value="">Use Global Default AI Key</option>
               {models.map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.name} ({m.provider} / {m.modelName})
+                  {formatModelOptionLabel(m)}
                 </option>
               ))}
             </select>
@@ -209,7 +210,7 @@ export default function ProfilesPage() {
                         <option value="">Global Default</option>
                         {models.map((m) => (
                           <option key={m.id} value={m.id}>
-                            {m.name} ({m.provider}/{m.modelName})
+                            {formatModelOptionLabel(m)}
                           </option>
                         ))}
                       </select>

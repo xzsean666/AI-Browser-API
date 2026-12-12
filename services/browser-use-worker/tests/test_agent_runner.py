@@ -50,6 +50,9 @@ class _FakeBrowser:
         self.killed_chrome = True
         return []
 
+    def _screenshot(self, timeout: float = 5.0) -> bytes:
+        return b"\xff\xd8\xff\xe0fake-jpeg"
+
 
 def _sample_request(**overrides: Any) -> EngineExecuteRequest:
     base = {
@@ -114,6 +117,10 @@ async def test_agent_runner_completes_and_keeps_remote_chrome_alive():
     assert chrome_alive["alive"] is True
     assert any(a.type.value == "snapshot" for a in resp.artifacts)
     assert any(a.type.value == "log" for a in resp.artifacts)
+    shot = next((a for a in resp.artifacts if a.type.value == "screenshot"), None)
+    assert shot is not None
+    assert shot.mimeType == "image/jpeg"
+    assert shot.filename.endswith(".jpg")
 
 
 async def test_agent_runner_applies_resume_context_and_prevents_approval_loop():
@@ -281,6 +288,13 @@ def test_http_execute_and_cancel_wiring(monkeypatch):
         body = res.json()
         assert body["executionStatus"] == "completed"
         assert body["summary"] == "Done via HTTP"
+
+        prog_res = client.get(
+            "/v1/tasks/tsk_http_1/progress",
+            headers={"X-Internal-Token": "worker-secret"},
+        )
+        assert prog_res.status_code == 200
+        assert prog_res.json()["running"] is False
     finally:
         app.dependency_overrides.clear()
         get_settings.cache_clear()

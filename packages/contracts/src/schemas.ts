@@ -394,7 +394,8 @@ export type SetDefaultEngineInput = z.infer<typeof SetDefaultEngineSchema>;
 
 export const CreateTaskSchema = z
   .object({
-    chromeId: z.string().min(1),
+    chromeId: z.string().min(1).optional(),
+    profileId: SafeIdentifierSchema.optional(),
     tabId: z.string().min(1).optional(),
     tabStrategy: TabStrategySchema.optional().default("active"),
     mode: EngineModeSchema,
@@ -416,6 +417,13 @@ export const CreateTaskSchema = z
     webhookUrl: z.string().url().optional(),
   })
   .superRefine((val, ctx) => {
+    if (!val.chromeId && !val.profileId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["chromeId"],
+        message: "Either chromeId or profileId is required",
+      });
+    }
     if (val.tabStrategy === "target" && !val.tabId) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -532,6 +540,8 @@ export const UnifiedTaskResultSchema = z.object({
   model: z.string().nullable(),
   modelId: z.string().nullable().optional(),
   engine: z.string(),
+  progress: z.number().min(0).max(100).optional(),
+  currentStep: z.string().nullable().optional(),
   summary: z.string().nullable(),
   data: z.union([z.record(z.unknown()), z.array(z.unknown()), z.string()]).nullable(),
   verification: VerificationResultSchema.nullable(),
@@ -616,6 +626,18 @@ export const EngineExecuteResponseSchema = z.object({
   executionLog: z.array(ExecutionLogEntrySchema).default([]),
 });
 export type EngineExecuteResponse = z.infer<typeof EngineExecuteResponseSchema>;
+
+export const EngineProgressResponseSchema = z.object({
+  taskId: z.string().min(1),
+  running: z.boolean(),
+  step: z.number().int().nonnegative(),
+  maxSteps: z.number().int().positive().nullable().optional(),
+  action: z.string().nullable().optional(),
+  detail: z.string().nullable().optional(),
+  logs: z.array(ExecutionLogEntrySchema).optional(),
+  updatedAt: z.string(),
+});
+export type EngineProgressResponse = z.infer<typeof EngineProgressResponseSchema>;
 
 // ============================================================================
 // Prompt Quick Templates & Chrome Downloads DTOs
@@ -804,3 +826,142 @@ export const CleanupTasksResponseSchema = z.object({
   olderThanDays: z.number().nonnegative(),
 });
 export type CleanupTasksResponse = z.infer<typeof CleanupTasksResponseSchema>;
+
+// ============================================================================
+// Scheduled Tasks DTOs (Recurring Profile + AI Automation)
+// ============================================================================
+
+export const ScheduleTypeSchema = z.enum(["interval", "cron"]);
+export type ScheduleType = z.infer<typeof ScheduleTypeSchema>;
+
+function validateCronFields(cron: string | undefined): boolean {
+  if (!cron) return false;
+  return cron.trim().split(/\s+/).length === 5;
+}
+
+export const CreateScheduledTaskSchema = z
+  .object({
+    id: SafeIdentifierSchema.optional(),
+    name: z.string().trim().min(1).max(120),
+    profileId: SafeIdentifierSchema,
+    model: z.string().min(1).optional(),
+    modelId: z.string().min(1).optional(),
+    modelName: z.string().trim().min(1).max(200).optional(),
+    mode: EngineModeSchema,
+    instruction: z.string().optional(),
+    actions: z.array(ActionDSLSchema).optional(),
+    engine: z.string().min(1).optional(),
+    verificationMode: VerificationModeSchema.optional(),
+    sensitiveActions: z.array(z.string().min(1)).optional().default([]),
+    timeoutMs: z.number().int().min(1000).max(1800000).optional().default(120000),
+    maxSteps: z.number().int().min(1).max(200).optional().default(40),
+    strictVerification: z.boolean().optional().default(false),
+    webhookUrl: z.string().url().optional(),
+    scheduleType: ScheduleTypeSchema,
+    everyMinutes: z.number().int().min(1).max(10080).optional(),
+    cron: z.string().trim().min(5).max(100).optional(),
+    enabled: z.boolean().optional().default(true),
+    autoStartChrome: z.boolean().optional().default(false),
+  })
+  .superRefine((val, ctx) => {
+    if (val.mode === "natural" && (!val.instruction || val.instruction.trim().length === 0)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["instruction"],
+        message: "instruction is required when mode is 'natural'",
+      });
+    }
+    if (val.mode === "actions" && (!val.actions || val.actions.length === 0)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["actions"],
+        message: "actions must be a non-empty array when mode is 'actions'",
+      });
+    }
+    if (val.scheduleType === "interval" && (!val.everyMinutes || val.everyMinutes < 1)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["everyMinutes"],
+        message: "everyMinutes is required when scheduleType is 'interval'",
+      });
+    }
+    if (val.scheduleType === "cron" && !validateCronFields(val.cron)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["cron"],
+        message: "cron must be a valid 5-field cron expression (e.g. '0 9 * * *')",
+      });
+    }
+  });
+export type CreateScheduledTaskInput = z.input<typeof CreateScheduledTaskSchema>;
+
+export const UpdateScheduledTaskSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120).optional(),
+    profileId: SafeIdentifierSchema.optional(),
+    modelId: z.string().min(1).nullable().optional(),
+    modelName: z.string().trim().min(1).max(200).nullable().optional(),
+    mode: EngineModeSchema.optional(),
+    instruction: z.string().nullable().optional(),
+    actions: z.array(ActionDSLSchema).nullable().optional(),
+    engine: z.string().min(1).nullable().optional(),
+    verificationMode: VerificationModeSchema.nullable().optional(),
+    sensitiveActions: z.array(z.string().min(1)).optional(),
+    timeoutMs: z.number().int().min(1000).max(1800000).optional(),
+    maxSteps: z.number().int().min(1).max(200).optional(),
+    strictVerification: z.boolean().optional(),
+    webhookUrl: z.string().url().nullable().optional(),
+    scheduleType: ScheduleTypeSchema.optional(),
+    everyMinutes: z.number().int().min(1).max(10080).nullable().optional(),
+    cron: z.string().trim().min(5).max(100).nullable().optional(),
+    enabled: z.boolean().optional(),
+    autoStartChrome: z.boolean().optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.scheduleType === "interval" && val.everyMinutes !== undefined && !val.everyMinutes) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["everyMinutes"],
+        message: "everyMinutes is required when scheduleType is 'interval'",
+      });
+    }
+    if (val.scheduleType === "cron" && val.cron !== undefined && !validateCronFields(val.cron ?? undefined)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["cron"],
+        message: "cron must be a valid 5-field cron expression",
+      });
+    }
+  });
+export type UpdateScheduledTaskInput = z.input<typeof UpdateScheduledTaskSchema>;
+
+export const ScheduledTaskDtoSchema = z.object({
+  id: SafeIdentifierSchema,
+  name: z.string(),
+  profileId: SafeIdentifierSchema,
+  modelId: z.string().nullable(),
+  modelName: z.string().nullable(),
+  mode: EngineModeSchema,
+  instruction: z.string().nullable(),
+  actions: z.array(ActionDSLSchema).nullable(),
+  engine: z.string().nullable(),
+  verificationMode: VerificationModeSchema.nullable(),
+  sensitiveActions: z.array(z.string()),
+  timeoutMs: z.number().int(),
+  maxSteps: z.number().int(),
+  strictVerification: z.boolean(),
+  webhookUrl: z.string().nullable(),
+  scheduleType: ScheduleTypeSchema,
+  everyMinutes: z.number().int().nullable(),
+  cron: z.string().nullable(),
+  enabled: z.boolean(),
+  autoStartChrome: z.boolean(),
+  lastRunAt: z.string().nullable(),
+  lastTaskId: z.string().nullable(),
+  lastError: z.string().nullable(),
+  nextRunAt: z.string().nullable(),
+  runCount: z.number().int().nonnegative(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type ScheduledTaskDto = z.infer<typeof ScheduledTaskDtoSchema>;

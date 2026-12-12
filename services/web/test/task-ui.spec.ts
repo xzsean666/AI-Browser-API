@@ -5,9 +5,11 @@ import {
   classifyModelEndpoint,
   describeTaskStatus,
   formatBytes,
+  formatModelOptionLabel,
   formatShortTimestamp,
   getHumanInterventionActions,
   getProviderPreset,
+  isTaskLiveStatus,
   resolveAutoModelSummary,
   toBffArtifactUrl,
 } from "../src/lib/ui-helpers";
@@ -167,5 +169,19 @@ describe("Task & Model UI Helpers", () => {
     expect(curl).toContain("POST 'http://localhost:3001/api/v1/tasks'");
     expect(curl).toContain("Bearer $API_TOKEN");
     expect(curl).toContain("Check today'\\''s orders");
+
+    expect(
+      formatModelOptionLabel({
+        name: "AI1",
+        provider: "openai",
+        modelName: "gpt-4o",
+        keyFingerprint: "abcdef123456",
+        apiKeyMasked: "sk-****9999",
+      }),
+    ).toBe("AI1 (openai/gpt-4o · Key #abcdef)");
+    expect(isTaskLiveStatus("running")).toBe(true);
+    expect(isTaskLiveStatus("verifying")).toBe(true);
+    expect(isTaskLiveStatus("waiting_human")).toBe(true);
+    expect(isTaskLiveStatus("success")).toBe(false);
   });
 });

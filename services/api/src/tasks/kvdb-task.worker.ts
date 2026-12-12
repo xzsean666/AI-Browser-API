@@ -214,6 +214,7 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
         .acquireLock(`chrome:${task.chromeId}`, { waitTimeoutMs: 0, ttlMs: 5_000 })
         .catch(() => null);
       if (!lock) continue;
+      let timedOutWebhookTask: TaskRecordValue | null = null;
       try {
         const freshTask = await this.kvdb.tasks.get(task.taskId);
         if (!freshTask || (freshTask.status !== "running" && freshTask.status !== "verifying")) {
@@ -221,7 +222,7 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
         }
         const elapsedMs = Date.now() - Date.parse(freshTask.startedAt ?? freshTask.createdAt);
         if (Number.isFinite(elapsedMs) && elapsedMs > freshTask.timeoutMs) {
-          await this.finishWithError(
+          timedOutWebhookTask = await this.finishWithError(
             freshTask,
             createdAtMs,
             "timeout",
@@ -249,6 +250,9 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
         recoveredTasks += 1;
       } finally {
         await lock.release().catch(() => {});
+      }
+      if (timedOutWebhookTask?.webhookUrl) {
+        await this.sendWebhook(timedOutWebhookTask);
       }
     }
 
@@ -280,13 +284,16 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
 
     const chrome = await this.kvdb.chromes.get(task.chromeId);
     if (!chrome || chrome.status !== "running") {
-      await this.finishWithError(
+      const failedTask = await this.finishWithError(
         task,
         createdAtMs,
         "failed",
         "CHROME_UNAVAILABLE",
         `Chrome '${task.chromeId}' is not running`,
       );
+      if (failedTask.webhookUrl) {
+        await this.sendWebhook(failedTask);
+      }
       return;
     }
 
@@ -306,6 +313,7 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    let webhookTaskToSend: TaskRecordValue | null = null;
     try {
       // Double-check state inside exclusive lock
       const freshTask = await this.kvdb.tasks.get(taskId);
@@ -314,7 +322,7 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
       }
       const freshChrome = await this.kvdb.chromes.get(task.chromeId);
       if (!freshChrome || freshChrome.status !== "running") {
-        await this.finishWithError(
+        webhookTaskToSend = await this.finishWithError(
           freshTask,
           createdAtMs,
           "failed",
@@ -344,98 +352,147 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
         updatedAt: new Date().toISOString(),
       };
       await this.saveTask(runningTask, createdAtMs);
-      await this.tasksService.recordTaskEvent(taskId, "task.running", "running", "Execution started");
+      await this.tasksService.recordTaskEvent(
+        taskId,
+        "task.running",
+        "running",
+        "Execution started",
+        undefined,
+        this.tasksService.toStatusDto(runningTask),
+      );
 
-      const cdpWsUrl = await this.chromesService.getCdpWsUrl(task.chromeId);
-      const engine = await this.kvdb.engines.get(freshTask.engineId);
-      if (!engine) {
-        await this.restoreControlModeIfNotTakeover(task.chromeId, "idle");
-        await this.finishWithError(
-          runningTask,
-          createdAtMs,
-          "failed",
-          "ENGINE_ERROR",
-          `Engine '${freshTask.engineId}' is not registered`,
-        );
-        return;
-      }
-
+      let engineResp: EngineExecuteResponse;
       let decryptedModel: EngineExecuteRequest["model"] = null;
-      if (freshTask.modelId) {
-        const modelRec = await this.modelsService.getRawModelRecord(freshTask.modelId);
-        if (!modelRec) {
+      try {
+        const cdpWsUrl = await this.chromesService.getCdpWsUrl(task.chromeId);
+        const engine = await this.kvdb.engines.get(freshTask.engineId);
+        if (!engine) {
           await this.restoreControlModeIfNotTakeover(task.chromeId, "idle");
-          await this.finishWithError(
+          webhookTaskToSend = await this.finishWithError(
             runningTask,
             createdAtMs,
             "failed",
-            "MODEL_ERROR",
-            `Configured AI Key / Model '${freshTask.modelId}' no longer exists`,
+            "ENGINE_ERROR",
+            `Engine '${freshTask.engineId}' is not registered`,
           );
           return;
         }
-        decryptedModel = {
-          id: modelRec.id,
-          provider: modelRec.provider,
-          modelName: freshTask.modelName || modelRec.modelName,
-          baseUrl: modelRec.baseUrl,
-          apiKey: this.modelsService.decryptApiKey(modelRec),
-          timeoutMs: modelRec.timeoutMs,
+
+        if (freshTask.modelId) {
+          const modelRec = await this.modelsService.getRawModelRecord(freshTask.modelId);
+          if (!modelRec) {
+            await this.restoreControlModeIfNotTakeover(task.chromeId, "idle");
+            webhookTaskToSend = await this.finishWithError(
+              runningTask,
+              createdAtMs,
+              "failed",
+              "MODEL_ERROR",
+              `Configured AI Key / Model '${freshTask.modelId}' no longer exists`,
+            );
+            return;
+          }
+          decryptedModel = {
+            id: modelRec.id,
+            provider: modelRec.provider,
+            modelName: freshTask.modelName || modelRec.modelName,
+            baseUrl: modelRec.baseUrl,
+            apiKey: this.modelsService.decryptApiKey(modelRec),
+            timeoutMs: modelRec.timeoutMs,
+          };
+        }
+
+        const startFromStep =
+          typeof freshTask.resumeHint?.startFromStep === "number"
+            ? freshTask.resumeHint.startFromStep
+            : 1;
+        const actionsToRun =
+          freshTask.mode === "actions" && freshTask.actions && startFromStep > 1
+            ? freshTask.actions.slice(startFromStep - 1)
+            : freshTask.actions;
+
+        const hasResumeContext = Boolean(
+          freshTask.humanNote ||
+            freshTask.resumeHint?.approved === true ||
+            typeof freshTask.resumeHint?.pausedAtStep === "number" ||
+            typeof freshTask.resumeHint?.finalUrl === "string",
+        );
+
+        const executePayload: EngineExecuteRequest = {
+          taskId,
+          mode: freshTask.mode,
+          cdpWsUrl,
+          targetId: freshTask.tabId,
+          tabStrategy: freshTask.tabStrategy,
+          instruction: freshTask.instruction,
+          actions: actionsToRun,
+          extractionSchema: freshTask.extractionSchema,
+          sensitiveActions: freshTask.sensitiveActions,
+          ...(hasResumeContext
+            ? {
+                resumeContext: {
+                  humanNote: freshTask.humanNote ?? null,
+                  approved: freshTask.resumeHint?.approved === true ? true : undefined,
+                  pausedAtStep:
+                    typeof freshTask.resumeHint?.pausedAtStep === "number"
+                      ? freshTask.resumeHint.pausedAtStep
+                      : null,
+                  finalUrl:
+                    typeof freshTask.resumeHint?.finalUrl === "string"
+                      ? freshTask.resumeHint.finalUrl
+                      : null,
+                },
+              }
+            : {}),
+          model: decryptedModel,
+          limits: {
+            timeoutMs: freshTask.timeoutMs,
+            maxSteps: freshTask.maxSteps,
+          },
         };
-      }
 
-      const startFromStep =
-        typeof freshTask.resumeHint?.startFromStep === "number"
-          ? freshTask.resumeHint.startFromStep
-          : 1;
-      const actionsToRun =
-        freshTask.mode === "actions" && freshTask.actions && startFromStep > 1
-          ? freshTask.actions.slice(startFromStep - 1)
-          : freshTask.actions;
+        let progressPolling = false;
+        let lastProgressSig = "";
+        const progressTimer =
+          typeof this.engineDispatcher.getProgress === "function"
+            ? setInterval(() => {
+                if (progressPolling) return;
+                progressPolling = true;
+                void (async () => {
+                  try {
+                    const prog = await this.engineDispatcher.getProgress!(engine.url, taskId);
+                    if (!prog || !prog.running) return;
+                    const sig = `${prog.step}:${prog.detail ?? ""}:${prog.logs?.length ?? 0}`;
+                    if (sig === lastProgressSig) return;
+                    lastProgressSig = sig;
+                    const latest = await this.kvdb.tasks.get(taskId);
+                    if (!latest || latest.status !== "running") return;
+                    const maxBudget = Math.max(1, prog.maxSteps ?? freshTask.maxSteps);
+                    const pct = Math.min(85, Math.max(12, Math.round(10 + (prog.step / maxBudget) * 75)));
+                    const updatedRunning: TaskRecordValue = {
+                      ...latest,
+                      progress: pct,
+                      currentStep: prog.detail ?? latest.currentStep,
+                      executionLog:
+                        prog.logs && prog.logs.length > 0
+                          ? [...freshTask.executionLog, ...prog.logs]
+                          : latest.executionLog,
+                      updatedAt: new Date().toISOString(),
+                    };
+                    await this.saveTask(updatedRunning, createdAtMs);
+                  } catch {
+                    // Best-effort live progress polling
+                  } finally {
+                    progressPolling = false;
+                  }
+                })();
+              }, 1_500)
+            : null;
 
-      const hasResumeContext = Boolean(
-        freshTask.humanNote ||
-          freshTask.resumeHint?.approved === true ||
-          typeof freshTask.resumeHint?.pausedAtStep === "number" ||
-          typeof freshTask.resumeHint?.finalUrl === "string",
-      );
-
-      const executePayload: EngineExecuteRequest = {
-        taskId,
-        mode: freshTask.mode,
-        cdpWsUrl,
-        targetId: freshTask.tabId,
-        tabStrategy: freshTask.tabStrategy,
-        instruction: freshTask.instruction,
-        actions: actionsToRun,
-        extractionSchema: freshTask.extractionSchema,
-        sensitiveActions: freshTask.sensitiveActions,
-        ...(hasResumeContext
-          ? {
-              resumeContext: {
-                humanNote: freshTask.humanNote ?? null,
-                approved: freshTask.resumeHint?.approved === true ? true : undefined,
-                pausedAtStep:
-                  typeof freshTask.resumeHint?.pausedAtStep === "number"
-                    ? freshTask.resumeHint.pausedAtStep
-                    : null,
-                finalUrl:
-                  typeof freshTask.resumeHint?.finalUrl === "string"
-                    ? freshTask.resumeHint.finalUrl
-                    : null,
-              },
-            }
-          : {}),
-        model: decryptedModel,
-        limits: {
-          timeoutMs: freshTask.timeoutMs,
-          maxSteps: freshTask.maxSteps,
-        },
-      };
-
-      let engineResp: EngineExecuteResponse;
-      try {
-        engineResp = await this.engineDispatcher.execute(engine.url, executePayload);
+        try {
+          engineResp = await this.engineDispatcher.execute(engine.url, executePayload);
+        } finally {
+          if (progressTimer) clearInterval(progressTimer);
+        }
       } catch (err) {
         await this.restoreControlModeIfNotTakeover(task.chromeId, "idle");
         const isRetryable = err instanceof AppHttpException && err.retryable === true;
@@ -443,7 +500,7 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
           const retryingTask: TaskRecordValue = {
             ...runningTask,
             status: "queued",
-            currentStep: `Engine transient error (attempt ${job.attempts}/${job.maxAttempts}); retrying`,
+            currentStep: `Transient error (attempt ${job.attempts}/${job.maxAttempts}); retrying`,
             updatedAt: new Date().toISOString(),
           };
           await this.saveTask(retryingTask, createdAtMs);
@@ -452,24 +509,50 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
             "task.retrying",
             "queued",
             err.message,
+            undefined,
+            this.tasksService.toStatusDto(retryingTask),
           );
           throw err;
         }
-        await this.finishWithError(
+        const errCode =
+          err instanceof AppHttpException && err.code === "CHROME_UNAVAILABLE"
+            ? "CHROME_UNAVAILABLE"
+            : err instanceof AppHttpException && err.code === "MODEL_ERROR"
+              ? "MODEL_ERROR"
+              : "ENGINE_ERROR";
+        webhookTaskToSend = await this.finishWithError(
           runningTask,
           createdAtMs,
           "failed",
-          "ENGINE_ERROR",
+          errCode,
           err instanceof Error ? err.message : String(err),
         );
         return;
       }
 
-      // Persist artifacts into kvdb BlobStorage
-      const savedArtifacts: TaskArtifactRef[] = await this.artifactStorage.saveInlineArtifacts(
-        taskId,
-        engineResp.artifacts ?? [],
-      );
+      const startFromStep =
+        typeof freshTask.resumeHint?.startFromStep === "number"
+          ? freshTask.resumeHint.startFromStep
+          : 1;
+
+      // Persist artifacts into kvdb BlobStorage (guard against unexpected storage/verifier errors)
+      let savedArtifacts: TaskArtifactRef[];
+      try {
+        savedArtifacts = await this.artifactStorage.saveInlineArtifacts(
+          taskId,
+          engineResp.artifacts ?? [],
+        );
+      } catch (err) {
+        await this.restoreControlModeIfNotTakeover(task.chromeId, "idle");
+        webhookTaskToSend = await this.finishWithError(
+          runningTask,
+          createdAtMs,
+          "failed",
+          "UNKNOWN_ERROR",
+          `Artifact persistence failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        return;
+      }
       const allArtifacts = [...freshTask.artifacts, ...savedArtifacts];
       const latestScreenshot =
         [...allArtifacts].reverse().find((a) => a.type === "screenshot")?.url ??
@@ -516,6 +599,8 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
           "task.needs_human",
           pausedStatus,
           pausedTask.currentStep ?? "Awaiting human intervention",
+          undefined,
+          this.tasksService.toStatusDto(pausedTask),
         );
         return;
       }
@@ -532,14 +617,34 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
       await this.saveTask(verifyingTask, createdAtMs);
 
       const analyzer = this.resultAnalyzer ?? new ResultAnalyzerService();
-      const analysis = await analyzer.analyze({
-        verificationMode: freshTask.verificationMode,
-        strictVerification: freshTask.strictVerification ?? false,
-        instruction: freshTask.instruction,
-        extractionSchema: freshTask.extractionSchema,
-        engineResponse: engineResp,
-        model: decryptedModel,
-      });
+      let analysis;
+      try {
+        analysis = await analyzer.analyze({
+          verificationMode: freshTask.verificationMode,
+          strictVerification: freshTask.strictVerification ?? false,
+          instruction: freshTask.instruction,
+          extractionSchema: freshTask.extractionSchema,
+          engineResponse: engineResp,
+          model: decryptedModel,
+        });
+      } catch (err) {
+        await this.restoreControlModeIfNotTakeover(task.chromeId, "idle");
+        webhookTaskToSend = await this.finishWithError(
+          verifyingTask,
+          createdAtMs,
+          "failed",
+          "UNKNOWN_ERROR",
+          `Result verification crashed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        return;
+      }
+
+      // Guard against concurrent cancellation during LLM verification
+      const beforeFinalSave = await this.kvdb.tasks.get(taskId);
+      if (beforeFinalSave?.status === "cancelled") {
+        await this.restoreControlModeIfNotTakeover(task.chromeId, "idle");
+        return;
+      }
 
       const isWaiting =
         analysis.finalStatus === "waiting_login" ||
@@ -574,13 +679,20 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
         isWaiting ? "task.needs_human" : `task.${finalTask.status}`,
         finalTask.status,
         finalTask.currentStep ?? finalTask.status,
+        undefined,
+        this.tasksService.toStatusDto(finalTask),
       );
 
       if (!isWaiting && finalTask.webhookUrl) {
-        await this.sendWebhook(finalTask);
+        webhookTaskToSend = finalTask;
       }
     } finally {
       await lock.release().catch(() => {});
+    }
+
+    // Deliver webhook strictly after releasing the Chrome exclusive lock
+    if (webhookTaskToSend) {
+      await this.sendWebhook(webhookTaskToSend);
     }
   }
 
@@ -595,13 +707,16 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
     const maxWaitMs = Math.max(task.timeoutMs, 300_000);
 
     if (Date.now() - waitStartedAtMs > maxWaitMs || nextCount > 60) {
-      await this.finishWithError(
+      const failedTask = await this.finishWithError(
         task,
         createdAtMs,
         "failed",
         "CHROME_UNAVAILABLE",
         `Task exceeded queue wait limit while Chrome '${task.chromeId}' remained unavailable (${reason})`,
       );
+      if (failedTask.webhookUrl) {
+        await this.sendWebhook(failedTask);
+      }
       return;
     }
 
@@ -635,7 +750,7 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
     status: TaskStatus,
     code: "CHROME_UNAVAILABLE" | "ENGINE_ERROR" | "MODEL_ERROR" | "TASK_TIMEOUT" | "UNKNOWN_ERROR",
     message: string,
-  ): Promise<void> {
+  ): Promise<TaskRecordValue> {
     const now = new Date().toISOString();
     const updated: TaskRecordValue = {
       ...task,
@@ -646,10 +761,15 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
       completedAt: now,
     };
     await this.saveTask(updated, createdAtMs);
-    await this.tasksService.recordTaskEvent(task.taskId, `task.${status}`, status, message);
-    if (updated.webhookUrl) {
-      await this.sendWebhook(updated);
-    }
+    await this.tasksService.recordTaskEvent(
+      task.taskId,
+      `task.${status}`,
+      status,
+      message,
+      undefined,
+      this.tasksService.toStatusDto(updated),
+    );
+    return updated;
   }
 
   private async saveTask(task: TaskRecordValue, createdAtMs: number): Promise<void> {

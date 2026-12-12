@@ -37,6 +37,13 @@ export interface ExecuteActionsParams {
   sensitiveActions?: string[];
   maxSteps: number;
   signal?: AbortSignal;
+  onProgress?: (info: {
+    step: number;
+    maxSteps: number;
+    action: string;
+    detail?: string;
+    logs: ExecutionLogEntry[];
+  }) => void;
 }
 
 function isActionSensitive(action: ActionDSL, sensitivePolicy: string[]): boolean {
@@ -102,7 +109,7 @@ function classifyPlaywrightError(err: unknown): { code: ErrorCode; message: stri
 export async function executeActionSequence(
   params: ExecuteActionsParams,
 ): Promise<EngineExecuteResponse> {
-  const { taskId, page, targetId, actions, sensitiveActions = [], maxSteps, signal } = params;
+  const { taskId, page, targetId, actions, sensitiveActions = [], maxSteps, signal, onProgress } = params;
   const executionLog: ExecutionLogEntry[] = [];
   const artifacts: InlineArtifact[] = [];
   const extractedData: Record<string, unknown> = {};
@@ -115,6 +122,13 @@ export async function executeActionSequence(
     const action = actions[i]!;
     const step = i + 1;
     const started = Date.now();
+    onProgress?.({
+      step,
+      maxSteps: limit,
+      action: action.type,
+      detail: `Executing step ${step}/${limit}: ${action.type}`,
+      logs: [...executionLog],
+    });
 
     if (signal?.aborted) {
       executionLog.push({
@@ -316,6 +330,13 @@ export async function executeActionSequence(
         action: action.type,
         status: "ok",
         durationMs: Date.now() - started,
+      });
+      onProgress?.({
+        step,
+        maxSteps: limit,
+        action: action.type,
+        detail: `Completed step ${step}/${limit}: ${action.type}`,
+        logs: [...executionLog],
       });
     } catch (err) {
       if (err instanceof TaskAbortedError || signal?.aborted) {

@@ -4,9 +4,11 @@ import {
   CreateChromeSchema,
   CreateModelSchema,
   CreatePromptTemplateSchema,
+  CreateScheduledTaskSchema,
   CreateTaskSchema,
   EngineExecuteRequestSchema,
   EngineExecuteResponseSchema,
+  EngineProgressResponseSchema,
   ErrorCodeSchema,
   ErrorCodeValues,
   SafeIdentifierSchema,
@@ -223,5 +225,51 @@ describe("Canonical Error Codes and Async Contracts", () => {
     expect(parseSafeDownloadFilename("report (1).pdf")).toBe("report (1).pdf");
     expect(parseSafeDownloadFilename("../secret")).toBeNull();
     expect(parseSafeDownloadFilename(".env")).toBeNull();
+
+    const taskByProfile = CreateTaskSchema.parse({
+      profileId: "prof_01",
+      mode: "natural",
+      instruction: "Check via profile",
+      model: "AI1",
+    });
+    expect(taskByProfile.profileId).toBe("prof_01");
+    expect(() =>
+      CreateTaskSchema.parse({
+        mode: "natural",
+        instruction: "Missing both chromeId and profileId",
+      }),
+    ).toThrow();
+
+    const sched = CreateScheduledTaskSchema.parse({
+      name: "Daily Order Check",
+      profileId: "prof_01",
+      model: "AI1",
+      mode: "natural",
+      instruction: "Check orders",
+      scheduleType: "cron",
+      cron: "0 9 * * *",
+    });
+    expect(sched.enabled).toBe(true);
+    expect(() =>
+      CreateScheduledTaskSchema.parse({
+        name: "Bad Cron",
+        profileId: "prof_01",
+        mode: "natural",
+        instruction: "Check",
+        scheduleType: "cron",
+        cron: "* *",
+      }),
+    ).toThrow();
+
+    const prog = EngineProgressResponseSchema.parse({
+      taskId: "tsk_01",
+      running: true,
+      step: 2,
+      maxSteps: 20,
+      action: "python",
+      detail: "Navigating to dashboard",
+      updatedAt: "2026-12-12T10:00:00.000Z",
+    });
+    expect(prog.step).toBe(2);
   });
 });

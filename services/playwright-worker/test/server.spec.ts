@@ -87,4 +87,47 @@ describe("Playwright Worker Server & CDP Detach Safety", () => {
     expect(approvedExec.statusCode).toBe(200);
     expect(approvedExec.json().executionStatus).toBe("completed");
   });
+
+  it("reports TASK_CANCELLED if cancelled while connecting over CDP", async () => {
+    let resolveConnect!: (b: Browser) => void;
+    const runner = new CdpTaskRunner({
+      connectOverCDP: vi.fn(
+        () =>
+          new Promise<Browser>((resolve) => {
+            resolveConnect = resolve;
+          }),
+      ),
+    });
+
+    const runPromise = runner.run({
+      taskId: "tsk_pw_abort_connect",
+      mode: "actions",
+      cdpWsUrl: "ws://chrome-1:9222/devtools/browser/abc",
+      tabStrategy: "active",
+      actions: [{ type: "goto", url: "https://example.com" }],
+      limits: { timeoutMs: 30000, maxSteps: 10 },
+    });
+
+    expect(runner.cancel("tsk_pw_abort_connect")).toBe(true);
+    resolveConnect({
+      contexts: () => [],
+      close: vi.fn().mockResolvedValue(undefined),
+    } as unknown as Browser);
+
+    const result = await runPromise;
+    expect(result.executionStatus).toBe("cancelled");
+    expect(result.errorCode).toBe("TASK_CANCELLED");
+
+    const app = buildPlaywrightWorkerServer({
+      internalToken: "pw-secret",
+      runner,
+    });
+    const progRes = await app.inject({
+      method: "GET",
+      url: "/v1/tasks/tsk_pw_abort_connect/progress",
+      headers: { "x-internal-token": "pw-secret" },
+    });
+    expect(progRes.statusCode).toBe(200);
+    expect(progRes.json().running).toBe(false);
+  });
 });

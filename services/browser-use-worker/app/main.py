@@ -1,4 +1,5 @@
 import hmac
+from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, status
@@ -11,6 +12,7 @@ from app.schemas import (
     EngineExecutionStatus,
     EngineHealthResponse,
     EngineMode,
+    EngineProgressResponse,
     ErrorCode,
 )
 
@@ -18,6 +20,7 @@ app = FastAPI(title="AI Browser - Browser Use Worker", version="0.1.0")
 
 _ACTIVE_TASKS: set[str] = set()
 _CANCELLED_TASKS: set[str] = set()
+_TASK_PROGRESS: dict[str, EngineProgressResponse] = {}
 _RUNNER = AgentRunner()
 
 
@@ -75,14 +78,49 @@ async def execute_task(
         )
 
     _ACTIVE_TASKS.add(request.taskId)
+    _TASK_PROGRESS[request.taskId] = EngineProgressResponse(
+        taskId=request.taskId,
+        running=True,
+        step=0,
+        maxSteps=request.limits.maxSteps,
+        action="init",
+        detail="Attaching to Chrome CDP and starting AI agent",
+        logs=[],
+        updatedAt=datetime.now(timezone.utc).isoformat(),
+    )
     try:
         return await runner.execute(
             request,
             is_cancelled=lambda tid: tid in _CANCELLED_TASKS,
+            on_progress=lambda payload: _TASK_PROGRESS.__setitem__(
+                request.taskId, EngineProgressResponse(**payload)
+            ),
         )
     finally:
         _ACTIVE_TASKS.discard(request.taskId)
         _CANCELLED_TASKS.discard(request.taskId)
+        _TASK_PROGRESS.pop(request.taskId, None)
+
+
+@app.get(
+    "/v1/tasks/{task_id}/progress",
+    response_model=EngineProgressResponse,
+    dependencies=[Depends(verify_internal_token)],
+)
+async def get_task_progress(task_id: str) -> EngineProgressResponse:
+    prog = _TASK_PROGRESS.get(task_id)
+    if prog is not None:
+        return prog
+    return EngineProgressResponse(
+        taskId=task_id,
+        running=task_id in _ACTIVE_TASKS,
+        step=0,
+        maxSteps=None,
+        action=None,
+        detail=None,
+        logs=[],
+        updatedAt=datetime.now(timezone.utc).isoformat(),
+    )
 
 
 @app.post(

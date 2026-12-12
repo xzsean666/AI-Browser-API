@@ -8,6 +8,7 @@ import type {
   HumanReason,
   ModelProvider,
   ProfileStatus,
+  ScheduleType,
   TabStrategy,
   TaskArtifactRef,
   TaskStatus,
@@ -394,6 +395,57 @@ export const PROMPT_TEMPLATES_SCHEMA: MultiKeySchema<PromptTemplateRecordKeys> =
     category: { type: "string", index: true },
     mode: { type: "string", index: true },
     builtin: { type: "boolean", default: false, index: true },
+    createdAtMs: { type: "integer", index: true },
+  },
+};
+
+// ============================================================================
+// Scheduled Tasks Table
+// ============================================================================
+
+export interface ScheduledTaskRecordValue {
+  id: string;
+  name: string;
+  profileId: string;
+  modelId: string | null;
+  modelName: string | null;
+  mode: EngineMode;
+  instruction: string | null;
+  actions: ActionDSL[] | null;
+  engine: string | null;
+  verificationMode: VerificationMode | null;
+  sensitiveActions: string[];
+  timeoutMs: number;
+  maxSteps: number;
+  strictVerification: boolean;
+  webhookUrl: string | null;
+  scheduleType: ScheduleType;
+  everyMinutes: number | null;
+  cron: string | null;
+  enabled: boolean;
+  autoStartChrome: boolean;
+  lastRunAt: string | null;
+  lastTaskId: string | null;
+  lastError: string | null;
+  nextRunAt: string | null;
+  runCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ScheduledTaskRecordKeys extends Record<string, unknown> {
+  name: string;
+  profileId: string;
+  enabled: boolean;
+  createdAtMs: number;
+}
+
+export const SCHEDULED_TASKS_SCHEMA: MultiKeySchema<ScheduledTaskRecordKeys> = {
+  primaryKey: { name: "id", type: "string" },
+  keys: {
+    name: { type: "string", index: { unique: true } },
+    profileId: { type: "string", index: true },
+    enabled: { type: "boolean", default: true, index: true },
     createdAtMs: { type: "integer", index: true },
   },
 };

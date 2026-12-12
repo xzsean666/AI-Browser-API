@@ -15,6 +15,7 @@ import { ApiClientError, apiClient } from "@/lib/api-client";
 import {
   DEFAULT_ACTIONS_JSON,
   buildCreateTaskPayload,
+  formatModelOptionLabel,
   resolveAutoModelSummary,
 } from "@/lib/ui-helpers";
 
@@ -307,7 +308,7 @@ export function TaskSubmitForm({
             <option value="">{autoModelLabel}</option>
             {models.map((m) => (
               <option key={m.id} value={m.id}>
-                {m.name} ({m.provider}/{m.modelName})
+                {formatModelOptionLabel(m)}
               </option>
             ))}
           </select>

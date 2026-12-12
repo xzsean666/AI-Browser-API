@@ -211,6 +211,18 @@ describe("TasksService (Full Async, Idempotency & Cancel)", () => {
       await tasks.cancelTask(tGlobal.taskId);
       const cleanupRes = await tasks.cleanupTasks(0);
       expect(cleanupRes.deletedCount).toBeGreaterThanOrEqual(1);
+
+      // Programmatic dispatch by profileId + AI alias name
+      const byProfile = await tasks.createTask({
+        profileId: chrRec.profileId,
+        tabStrategy: "active",
+        mode: "natural",
+        instruction: "Run via profileId and AI alias",
+        model: "task-custom",
+      });
+      const byProfileRec = await kvdb.tasks.get(byProfile.taskId);
+      expect(byProfileRec?.chromeId).toBe("chr_1");
+      expect(byProfileRec?.modelId).toBe(taskKey.id);
     } finally {
       await kvdb.onModuleDestroy();
     }

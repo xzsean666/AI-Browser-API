@@ -148,3 +148,14 @@ class EngineHealthResponse(BaseModel):
     modes: list[EngineMode]
     activeTasks: int = Field(ge=0)
     maxConcurrency: int = Field(gt=0)
+
+
+class EngineProgressResponse(BaseModel):
+    taskId: str
+    running: bool
+    step: int = Field(ge=0)
+    maxSteps: int | None = None
+    action: str | None = None
+    detail: str | None = None
+    logs: list[ExecutionLogEntry] = Field(default_factory=list)
+    updatedAt: str

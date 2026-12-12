@@ -154,6 +154,18 @@ export default function ModelsPage() {
   }
 
   const activePreset = getProviderPreset(provider);
+  const uniqueKeyGroups = Array.from(
+    models.reduce((acc, m) => {
+      const fp = m.keyFingerprint ?? `id:${m.id}`;
+      const existing = acc.get(fp);
+      if (existing) {
+        existing.aliases.push(m.name);
+      } else {
+        acc.set(fp, { representative: m, aliases: [m.name] });
+      }
+      return acc;
+    }, new Map<string, { representative: ModelDto; aliases: string[] }>()),
+  ).map(([, v]) => v);
 
   return (
     <div>
@@ -161,11 +173,11 @@ export default function ModelsPage() {
         <div>
           <div className="page-eyebrow">
             <KeyModelIcon width={14} height={14} />
-            Encrypted Credential Vault
+            AI List &amp; Encrypted Key Vault
           </div>
-          <h1 className="page-title">Unified AI API Keys &amp; Models</h1>
+          <h1 className="page-title">AI List &amp; API Keys</h1>
           <p className="page-subtitle">
-            Manage official provider keys (OpenAI, DeepSeek, Gemini, Qwen, NVIDIA NIM) and custom OpenAI-compatible endpoints in one place. Share encrypted keys across model groups, bind to Profiles, or override per task.
+            Each AI entry binds a stored API Key + Model ID (e.g. <code>AI1 = Key1 + Model1</code>, <code>AI2 = Key1 + Model2</code>, <code>AI3 = Key2 + Model1</code>). Reuse stored keys across entries, bind to Profiles, or select per task &amp; schedule.
           </p>
         </div>
         <button type="button" className="btn secondary" onClick={() => void load()}>
@@ -187,7 +199,7 @@ export default function ModelsPage() {
         </div>
 
         <div className="grid">
-          {!editingId && models.length > 0 && (
+          {!editingId && uniqueKeyGroups.length > 0 && (
             <div>
               <label htmlFor="m-source" className="field-label">Reuse Stored API Key (optional)</label>
               <select
@@ -197,9 +209,9 @@ export default function ModelsPage() {
                 onChange={(e) => handleSourceModelChange(e.target.value)}
               >
                 <option value="">Enter a new API Key</option>
-                {models.map((m) => (
+                {uniqueKeyGroups.map(({ representative: m, aliases }) => (
                   <option key={m.id} value={m.id}>
-                    {m.name} ({m.provider} / {m.apiKeyMasked})
+                    {m.keyFingerprint ? `Key #${m.keyFingerprint.slice(0, 8)}` : m.name} ({m.apiKeyMasked} · {m.provider}) — {aliases.join(", ")}
                   </option>
                 ))}
               </select>
@@ -324,7 +336,10 @@ export default function ModelsPage() {
 
       <div className="card animate-enter delay-2">
         <div className="card-header">
-          <h3 className="card-title">Configured Model Groups ({models.length})</h3>
+          <h3 className="card-title">Configured AI List ({models.length})</h3>
+          <span className="muted mono" style={{ fontSize: 12 }}>
+            {uniqueKeyGroups.length} unique API key(s)
+          </span>
         </div>
         <div className="table-wrap">
           <table className="table">
@@ -389,9 +404,16 @@ export default function ModelsPage() {
                       <td>{m.isDefault ? <span className="badge ok">Global Default</span> : "-"}</td>
                       <td>
                         {m.lastTestStatus ? (
-                          <span className={`badge ${m.lastTestStatus === "ok" ? "ok" : "err"}`}>
-                            {m.lastTestStatus}
-                          </span>
+                          <div>
+                            <span className={`badge ${m.lastTestStatus === "ok" ? "ok" : "err"}`}>
+                              {m.lastTestStatus}
+                            </span>
+                            {m.lastTestStatus === "error" && m.lastTestError && (
+                              <div className="muted" style={{ fontSize: 11.5, color: "var(--err-text)", marginTop: 4, maxWidth: 220 }}>
+                                {m.lastTestError.slice(0, 100)}
+                              </div>
+                            )}
+                          </div>
                         ) : (
                           <span className="muted">Untested</span>
                         )}
@@ -410,7 +432,21 @@ export default function ModelsPage() {
                             <button
                               type="button"
                               className="btn secondary sm"
-                              onClick={() => void apiClient.setDefaultModel(m.id).then(load)}
+                              onClick={() =>
+                                void apiClient
+                                  .setDefaultModel(m.id)
+                                  .then(() => {
+                                    setMessage(`Set "${m.name}" as global default AI key.`);
+                                    return load();
+                                  })
+                                  .catch((err) =>
+                                    setError(
+                                      err instanceof ApiClientError
+                                        ? err.message
+                                        : "Failed to set default AI key",
+                                    ),
+                                  )
+                              }
                             >
                               Set Default
                             </button>
@@ -426,7 +462,19 @@ export default function ModelsPage() {
                             className="btn danger sm"
                             onClick={() => {
                               if (window.confirm(`Delete AI Key / Model group "${m.name}" (${m.id})?`)) {
-                                void apiClient.deleteModel(m.id).then(load);
+                                void apiClient
+                                  .deleteModel(m.id)
+                                  .then(() => {
+                                    setMessage(`Deleted "${m.name}".`);
+                                    return load();
+                                  })
+                                  .catch((err) =>
+                                    setError(
+                                      err instanceof ApiClientError
+                                        ? err.message
+                                        : "Failed to delete AI key",
+                                    ),
+                                  );
                               }
                             }}
                           >

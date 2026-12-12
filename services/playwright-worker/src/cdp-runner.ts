@@ -1,5 +1,10 @@
 import { chromium, type Browser, type Page } from "playwright-core";
-import type { EngineExecuteRequest, EngineExecuteResponse, TabStrategy } from "@ai-browser/contracts";
+import type {
+  EngineExecuteRequest,
+  EngineExecuteResponse,
+  EngineProgressResponse,
+  TabStrategy,
+} from "@ai-browser/contracts";
 import { executeActionSequence, type PlaywrightPageLike } from "./action-executor";
 
 export interface CdpConnectionOps {
@@ -81,11 +86,16 @@ export async function detachCdpClient(browser: Browser): Promise<void> {
 
 export class CdpTaskRunner {
   private readonly activeTasks = new Map<string, AbortController>();
+  private readonly taskProgress = new Map<string, EngineProgressResponse>();
 
   constructor(private readonly connector: CdpConnectionOps = chromium) {}
 
   get activeCount(): number {
     return this.activeTasks.size;
+  }
+
+  getProgress(taskId: string): EngineProgressResponse | null {
+    return this.taskProgress.get(taskId) ?? null;
   }
 
   cancel(taskId: string): boolean {
@@ -110,6 +120,16 @@ export class CdpTaskRunner {
     const controller = new AbortController();
     const timeoutTimer = setTimeout(() => controller.abort(), request.limits.timeoutMs);
     this.activeTasks.set(request.taskId, controller);
+    this.taskProgress.set(request.taskId, {
+      taskId: request.taskId,
+      running: true,
+      step: 0,
+      maxSteps: Math.min(request.actions.length, request.limits.maxSteps),
+      action: "connect",
+      detail: "Connecting to Chrome CDP",
+      logs: [],
+      updatedAt: new Date().toISOString(),
+    });
 
     let browser: Browser | null = null;
     try {
@@ -138,8 +158,30 @@ export class CdpTaskRunner {
           request.resumeContext?.approved === true ? [] : request.sensitiveActions,
         maxSteps: request.limits.maxSteps,
         signal: controller.signal,
+        onProgress: (info) => {
+          this.taskProgress.set(request.taskId, {
+            taskId: request.taskId,
+            running: true,
+            step: info.step,
+            maxSteps: info.maxSteps,
+            action: info.action,
+            detail: info.detail ?? null,
+            logs: info.logs,
+            updatedAt: new Date().toISOString(),
+          });
+        },
       });
     } catch (err) {
+      if (controller.signal.aborted) {
+        return {
+          taskId: request.taskId,
+          executionStatus: "cancelled",
+          errorCode: "TASK_CANCELLED",
+          errorMessage: "Task execution cancelled",
+          artifacts: [],
+          executionLog: [],
+        };
+      }
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.startsWith("TAB_NOT_FOUND:")) {
         return {
@@ -162,6 +204,7 @@ export class CdpTaskRunner {
     } finally {
       clearTimeout(timeoutTimer);
       this.activeTasks.delete(request.taskId);
+      this.taskProgress.delete(request.taskId);
       if (browser) {
         await detachCdpClient(browser).catch(() => {});
       }

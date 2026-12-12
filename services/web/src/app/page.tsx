@@ -1,6 +1,6 @@
 "use client";
 
-import type { AuditLogDto } from "@ai-browser/contracts";
+import type { AuditLogDto, TaskStatusDto } from "@ai-browser/contracts";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import {
@@ -10,15 +10,17 @@ import {
   KeyModelIcon,
   OverviewIcon,
   ProfileIcon,
+  ScheduleIcon,
   TaskIcon,
   TemplateIcon,
 } from "@/components/Icons";
 import { ApiClientError, apiClient, type HealthOverview } from "@/lib/api-client";
-import { formatShortTimestamp } from "@/lib/ui-helpers";
+import { describeTaskStatus, formatShortTimestamp, isTaskLiveStatus } from "@/lib/ui-helpers";
 
 export default function OverviewPage() {
   const [health, setHealth] = useState<HealthOverview | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLogDto[]>([]);
+  const [liveTasks, setLiveTasks] = useState<TaskStatusDto[]>([]);
   const [stats, setStats] = useState<{
     chromes: number;
     runningChromes: number;
@@ -35,15 +37,17 @@ export default function OverviewPage() {
       try {
         const h = await apiClient.getHealth();
         if (!cancelled) setHealth(h);
-        const [chromes, profiles, taskStats, models, recentAudits] = await Promise.all([
+        const [chromes, profiles, taskStats, models, recentAudits, recentTasks] = await Promise.all([
           apiClient.listChromes(),
           apiClient.listProfiles(),
           apiClient.getTaskStats(),
           apiClient.listModels(),
           apiClient.listAuditLogs({ limit: 8 }).catch(() => []),
+          apiClient.listTasks({ limit: 20 }).catch(() => []),
         ]);
         if (!cancelled) {
           setAuditLogs(recentAudits);
+          setLiveTasks(recentTasks.filter((t) => isTaskLiveStatus(t.status)));
           setStats({
             chromes: chromes.length,
             runningChromes: chromes.filter((c) => c.status === "running").length,
@@ -131,7 +135,10 @@ export default function OverviewPage() {
               <ArrowRightIcon width={14} height={14} />
             </Link>
             <Link href="/models" className="btn secondary sm">
-              Configure AI Keys ({stats ? stats.models : "--"})
+              AI List ({stats ? stats.models : "--"})
+            </Link>
+            <Link href="/schedules" className="btn secondary sm">
+              Schedules
             </Link>
             <Link href="/templates" className="btn secondary sm">
               Prompt Templates
@@ -231,7 +238,83 @@ export default function OverviewPage() {
         </div>
       </section>
 
+      {liveTasks.length > 0 && (
+        <section className="card animate-enter delay-3" style={{ borderColor: "rgba(99, 102, 241, 0.35)" }}>
+          <div className="card-header">
+            <h3 className="card-title">
+              <span className="status-dot pulse" />
+              Active &amp; Running Tasks ({liveTasks.length})
+            </h3>
+            <Link href="/tasks" className="btn secondary sm">
+              Open Task Center
+            </Link>
+          </div>
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Task</th>
+                  <th>Status</th>
+                  <th>Chrome / AI</th>
+                  <th>Current Step</th>
+                  <th>Observe</th>
+                </tr>
+              </thead>
+              <tbody>
+                {liveTasks.map((t) => {
+                  const st = describeTaskStatus(t.status);
+                  return (
+                    <tr key={t.taskId}>
+                      <td>
+                        <Link href={`/tasks/${t.taskId}`} className="link-accent">
+                          <code>{t.taskId}</code>
+                        </Link>
+                      </td>
+                      <td>
+                        <span className={`badge ${st.badgeClass}`}>
+                          {st.pulse && <span className="status-dot pulse" />}
+                          {t.status}
+                        </span>
+                      </td>
+                      <td className="muted" style={{ fontSize: 12 }}>
+                        <code>{t.chromeId}</code> · <code>{t.model ?? "auto"}</code>
+                      </td>
+                      <td className="muted">{t.currentStep ?? "-"}</td>
+                      <td>
+                        <div className="row" style={{ gap: 6 }}>
+                          <Link href={`/tasks/${t.taskId}`} className="btn sm">
+                            Observe
+                          </Link>
+                          <Link href={`/chromes/${t.chromeId}`} className="btn secondary sm">
+                            Desktop
+                          </Link>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       <section className="grid-2 animate-enter delay-4">
+        <div className="card card-interactive" style={{ marginBottom: 0 }}>
+          <div className="card-header">
+            <h3 className="card-title">
+              <ScheduleIcon width={17} height={17} style={{ color: "var(--accent-bright)" }} />
+              Scheduled Profile Tasks
+            </h3>
+            <Link href="/schedules" className="btn secondary sm">
+              Manage Schedules
+            </Link>
+          </div>
+          <p className="muted" style={{ margin: 0 }}>
+            Run recurring tasks on a specific <code>Profile</code> with a chosen <code>AI</code> on cron or interval schedules, with optional auto-start.
+          </p>
+        </div>
+
         <div className="card card-interactive" style={{ marginBottom: 0 }}>
           <div className="card-header">
             <h3 className="card-title">
@@ -247,21 +330,21 @@ export default function OverviewPage() {
             <code>{"{{variable}}"}</code> placeholders and sensitivity guards.
           </p>
         </div>
+      </section>
 
-        <div className="card card-interactive" style={{ marginBottom: 0 }}>
-          <div className="card-header">
-            <h3 className="card-title">
-              <EngineIcon width={17} height={17} style={{ color: "var(--ok-text)" }} />
-              Stateless CDP Engines
-            </h3>
-            <Link href="/engines" className="btn secondary sm">
-              Inspect Engines
-            </Link>
-          </div>
-          <p className="muted" style={{ margin: 0 }}>
-            Monitor <code>browser-use-worker</code> and <code>playwright-worker</code> health probes and switch default routing per execution mode dynamically.
-          </p>
+      <section className="card animate-enter delay-4" style={{ marginTop: 18 }}>
+        <div className="card-header">
+          <h3 className="card-title">
+            <EngineIcon width={17} height={17} style={{ color: "var(--ok-text)" }} />
+            Stateless CDP Engines
+          </h3>
+          <Link href="/engines" className="btn secondary sm">
+            Inspect Engines
+          </Link>
         </div>
+        <p className="muted" style={{ margin: 0 }}>
+          Monitor <code>browser-use-worker</code> and <code>playwright-worker</code> health probes and switch default routing per execution mode dynamically.
+        </p>
       </section>
 
       <section className="card animate-enter delay-4" style={{ marginTop: 18 }}>

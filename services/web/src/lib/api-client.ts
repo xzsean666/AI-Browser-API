@@ -8,6 +8,7 @@ import type {
   CreateModelInput,
   CreateProfileInput,
   CreatePromptTemplateInput,
+  CreateScheduledTaskInput,
   CreateTabInput,
   CreateTaskInput,
   EngineDto,
@@ -19,6 +20,7 @@ import type {
   PromptTemplateDto,
   RenderPromptTemplateInput,
   RenderedPromptTemplate,
+  ScheduledTaskDto,
   TabDto,
   TaskAcceptedResponse,
   TaskDecisionRequest,
@@ -29,6 +31,7 @@ import type {
   UpdateModelInput,
   UpdateProfileInput,
   UpdatePromptTemplateInput,
+  UpdateScheduledTaskInput,
   VncSessionResponse,
 } from "@ai-browser/contracts";
 
@@ -76,6 +79,7 @@ export interface HealthOverview {
 
 export interface AuthSessionStatus {
   authenticated: boolean;
+  apiWsUrl?: string;
 }
 
 /**
@@ -465,6 +469,42 @@ export class BrowserApiClient {
         body: JSON.stringify(input),
       },
     );
+  }
+
+  // Scheduled Tasks
+  listSchedules(): Promise<ScheduledTaskDto[]> {
+    return this.request<ScheduledTaskDto[]>("/api/backend/schedules");
+  }
+
+  getSchedule(id: string): Promise<ScheduledTaskDto> {
+    return this.request<ScheduledTaskDto>(`/api/backend/schedules/${encodeURIComponent(id)}`);
+  }
+
+  createSchedule(input: CreateScheduledTaskInput): Promise<ScheduledTaskDto> {
+    return this.request<ScheduledTaskDto>("/api/backend/schedules", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  updateSchedule(id: string, input: UpdateScheduledTaskInput): Promise<ScheduledTaskDto> {
+    return this.request<ScheduledTaskDto>(`/api/backend/schedules/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    });
+  }
+
+  deleteSchedule(id: string): Promise<{ deleted: boolean; id: string }> {
+    return this.request<{ deleted: boolean; id: string }>(
+      `/api/backend/schedules/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    );
+  }
+
+  runScheduleNow(id: string): Promise<TaskAcceptedResponse> {
+    return this.request<TaskAcceptedResponse>(`/api/backend/schedules/${encodeURIComponent(id)}/run`, {
+      method: "POST",
+    });
   }
 }
 

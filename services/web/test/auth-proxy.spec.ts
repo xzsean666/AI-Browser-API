@@ -103,6 +103,17 @@ describe("Web BFF Auth & Backend Proxy Security", () => {
     const statusRes = await authGet(statusReq);
     expect(await statusRes.json()).toEqual({ authenticated: true });
 
+    process.env.NEXT_PUBLIC_API_WS_URL = "same-origin";
+    try {
+      const statusWithWsRes = await authGet(statusReq);
+      expect(await statusWithWsRes.json()).toEqual({
+        authenticated: true,
+        apiWsUrl: "same-origin",
+      });
+    } finally {
+      delete process.env.NEXT_PUBLIC_API_WS_URL;
+    }
+
     const proxyReq = new NextRequest("http://localhost:3000/api/backend/chromes?limit=10", {
       headers: { cookie: cookiePair },
     });

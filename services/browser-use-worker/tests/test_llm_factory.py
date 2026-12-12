@@ -66,6 +66,17 @@ def test_create_llm_maps_all_providers_without_leaking_key():
     )
     assert gemini_llm.model == "gemini-2.5-flash"
 
+    gemini_openai_proxy = create_llm(
+        EngineModelPayload(
+            id="mod_5_proxy",
+            provider=ModelProvider.GEMINI,
+            modelName="gemini-2.5-flash",
+            baseUrl="https://relay.example.com/v1beta/openai",
+            apiKey="gem-secret-key",
+        )
+    )
+    assert gemini_openai_proxy.base_url == "https://relay.example.com/v1beta/openai"
+
 
 def test_create_llm_rejects_invalid_config_and_redacts_secrets():
     sample_key = "sk-top-mock-999"

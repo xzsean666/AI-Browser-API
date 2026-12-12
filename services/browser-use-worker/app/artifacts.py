@@ -60,12 +60,13 @@ def collect_agent_artifacts(
     artifacts: list[InlineArtifact] = []
 
     if screenshot_bytes:
+        is_jpeg = screenshot_bytes[:3] == b"\xff\xd8\xff"
         artifacts.append(
             encode_bytes_artifact(
-                filename=f"{task_id}-final.png",
+                filename=f"{task_id}-final.{'jpg' if is_jpeg else 'png'}",
                 raw=screenshot_bytes,
                 artifact_type=ArtifactType.SCREENSHOT,
-                mime_type="image/png",
+                mime_type="image/jpeg" if is_jpeg else "image/png",
             )
         )
     elif workspace and workspace.exists():

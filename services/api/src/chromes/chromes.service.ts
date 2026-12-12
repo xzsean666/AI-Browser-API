@@ -196,16 +196,7 @@ export class ChromesService {
             vncPort: bmState.vncPort,
             updatedAt: new Date().toISOString(),
           };
-          await this.kvdb.chromes.set(rec.value.id, updated, {
-            keys: {
-              name: updated.name,
-              profileId: updated.profileId,
-              containerName: updated.containerName,
-              status: updated.status,
-              controlMode: updated.controlMode,
-              createdAtMs: Number(rec.columns.createdAtMs ?? Date.now()),
-            },
-          });
+          await this.saveChromeRecord(updated, Number(rec.columns.createdAtMs ?? Date.now()));
           updatedCount += 1;
         }
       } catch {
@@ -232,16 +223,7 @@ export class ChromesService {
       vncPort: bmState.vncPort,
       updatedAt: new Date().toISOString(),
     };
-    await this.kvdb.chromes.set(id, updated, {
-      keys: {
-        name: updated.name,
-        profileId: updated.profileId,
-        containerName: updated.containerName,
-        status: updated.status,
-        controlMode: updated.controlMode,
-        createdAtMs: Number(rec.columns.createdAtMs ?? Date.now()),
-      },
-    });
+    await this.saveChromeRecord(updated, Number(rec.columns.createdAtMs ?? Date.now()));
     return this.toDto(updated);
   }
 
@@ -259,16 +241,7 @@ export class ChromesService {
       controlMode: nextControlMode,
       updatedAt: new Date().toISOString(),
     };
-    await this.kvdb.chromes.set(id, updated, {
-      keys: {
-        name: updated.name,
-        profileId: updated.profileId,
-        containerName: updated.containerName,
-        status: updated.status,
-        controlMode: updated.controlMode,
-        createdAtMs: Number(rec.columns.createdAtMs ?? Date.now()),
-      },
-    });
+    await this.saveChromeRecord(updated, Number(rec.columns.createdAtMs ?? Date.now()));
     return this.toDto(updated);
   }
 
@@ -286,16 +259,7 @@ export class ChromesService {
       controlMode: nextControlMode,
       updatedAt: new Date().toISOString(),
     };
-    await this.kvdb.chromes.set(id, updated, {
-      keys: {
-        name: updated.name,
-        profileId: updated.profileId,
-        containerName: updated.containerName,
-        status: updated.status,
-        controlMode: updated.controlMode,
-        createdAtMs: Number(rec.columns.createdAtMs ?? Date.now()),
-      },
-    });
+    await this.saveChromeRecord(updated, Number(rec.columns.createdAtMs ?? Date.now()));
     return this.toDto(updated);
   }
 
@@ -371,6 +335,19 @@ export class ChromesService {
     return this.browserManager.deleteDownloadFile(id, safeName, chrome.browserType ?? "chrome");
   }
 
+  private async saveChromeRecord(updated: ChromeRecordValue, createdAtMs: number): Promise<void> {
+    await this.kvdb.chromes.set(updated.id, updated, {
+      keys: {
+        name: updated.name,
+        profileId: updated.profileId,
+        containerName: updated.containerName,
+        status: updated.status,
+        controlMode: updated.controlMode,
+        createdAtMs,
+      },
+    });
+  }
+
   async setControlMode(id: string, controlMode: ChromeControlMode): Promise<ChromeDto> {
     const rec = await this.kvdb.chromes.getRecord(id);
     if (!rec) {
@@ -382,16 +359,7 @@ export class ChromesService {
       controlMode,
       updatedAt: new Date().toISOString(),
     };
-    await this.kvdb.chromes.set(id, updated, {
-      keys: {
-        name: updated.name,
-        profileId: updated.profileId,
-        containerName: updated.containerName,
-        status: updated.status,
-        controlMode,
-        createdAtMs: Number(rec.columns.createdAtMs ?? Date.now()),
-      },
-    });
+    await this.saveChromeRecord(updated, Number(rec.columns.createdAtMs ?? Date.now()));
     return this.toDto(updated);
   }
 

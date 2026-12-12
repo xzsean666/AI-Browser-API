@@ -46,22 +46,26 @@
      - `UnifiedTaskResultSchema` 补充可选 `instruction` / `actions` 字段，便于在 `/tasks/:id` 回看任务参数并一键生成可复制命令。
      - Web 控制台完善：`/tasks/:id` 新增 **Copy API cURL**、**Delete** 按钮与 **Lifecycle Timeline** 事件时间线；`/tasks` 新增 **Cleanup (>7d)** 与终态任务行级删除按钮；`/` Overview 新增 **Recent Audit Trail** 表格；单测补充 `buildTaskCurlCommand` 校验。
    - **文档清理与同步**：删除未被引用的多余草稿文件 `docs/Frontend-Design-Skill.md`；更新 [README.md](../../README.md)（修正 `cdp-proxy.py` 与 Bind Mount 目录说明）、[docs/api.md](../api.md) 与 [docs/AI/ARCHITECTURE.md](ARCHITECTURE.md) 中的新增任务/审计接口与架构描述。
+9. **第三轮稳定性、竞态修复与高性价比优化（2026-12-12 第三轮优化）**：
+   - **任务调度与锁竞态加固**：`KvdbTaskWorker.processJob` 为 `getCdpWsUrl`/`decryptApiKey`/`saveInlineArtifacts`/`analyzer.analyze` 补齐异常恢复兜底，确保中段异常不会让 Chrome 滞留 `ai_busy`；在 LLM 验证完成后落盘前二次校验任务是否已被并发取消；将 `sendWebhook` 移出 Chrome 排他锁（在 `lock.release()` 之后投递），消除慢回调阻塞同 Chrome 后续任务；`TasksService.cleanupTasks` 按 `createdAtMs` 升序清理最旧终态任务，`recordTaskEvent` 支持复用内存 DTO 省去额外 KV 读取，`cancelTask` 对 `engineDispatcher.cancel` 使用 `Promise.resolve(...).catch(...)` 兜底；`ChromesService` 抽取 `saveChromeRecord` 去除 5 处重复索引写入。
+   - **双引擎边缘修复**：`playwright-worker` `CdpTaskRunner.run` 在 `connectOverCDP`/`resolveTargetPage` 阶段被中止时正确返回 `TASK_CANCELLED`；`browser-use-worker` `create_llm` 为携带 `/openai` 中转 `baseUrl` 的 Gemini 配置对齐 `ChatOpenAI` 路由，`AgentRunner` 在纯文本模型未生成对话内截图时通过 `browser._screenshot` 兜底最终截图并按实际图片魔数输出 `image/jpeg` 或 `image/png`。
+   - **Web 运行时配置与轮询/错误处理优化**：`GET /api/auth` 按需返回运行时 `NEXT_PUBLIC_API_WS_URL`，使 `VncViewer` 在 Docker 预构建镜像中也可运行时配置同源/自定义 WS 端点；`/tasks` 自动刷新拆分为仅轮询 `listTasks` + `getTaskStats`，降低 2/3 BFF 请求量以规避全局 IP 限流误伤；`/models` 为 `Set Default` / `Delete` 补充失败告警提示。
+10. **实时执行观测、Profile 定时任务与 AI 列表 UX 升级（2026-12-12 功能增强）**：
+   - **运行中任务实时进度与在线观测**：`playwright-worker`（`GET /v1/tasks/:taskId/progress`）与 `browser-use-worker`（`GET /v1/tasks/{task_id}/progress`，读取 `agent._reports.rec`）实时上报步骤与执行日志，`KvdbTaskWorker` 执行期间每 1.5s 轮询更新 `progress`、`currentStep` 与 `executionLog`；Web `/` 与 `/tasks` 增加 **Live & Active Tasks** 面板，`/tasks/[id]` 增加进度条与可折叠内嵌 **Watch Browser Live (`VncViewer`)**。
+   - **Profile + AI 定时任务（`SchedulesModule`）**：新增共享契约 `CreateScheduledTaskSchema` / `UpdateScheduledTaskSchema` / `ScheduledTaskDtoSchema`、`kvdb.scheduledTasks` 表与 `kvdb.scheduledTaskQueue`（复用 `kvdb-sdk` `queue.schedule` 的间隔/5 段 Cron 调度），提供 `/api/v1/schedules` CRUD + `POST /api/v1/schedules/:id/run` 立即触发与 `autoStartChrome` 选项；同时扩展 `POST /api/v1/tasks` 支持按 `profileId` 自动解析绑定 Chrome，并同步更新 [docs/api.md](../api.md)；Web 新增 `/schedules` 管理页面与侧边栏入口。
+   - **AI 列表 / Key 复用体验升级**：`/models`（`/ai-keys`）更名为 **AI List & API Keys**，复用已有密钥下拉按 `keyFingerprint` 去重归组，展示测试失败原因 `lastTestError`，并在全站任务/Profile/定时任务模型选择器中通过 `formatModelOptionLabel` 统一展示 `AI 别名 (provider/modelName · Key #...)`。
 
 ## 修改过的文件
 - 镜像、契约与文档：`browser/chrome-base/Dockerfile`、`services/api/Dockerfile`、`packages/contracts/src/schemas.ts`、`packages/contracts/tests/schemas.spec.ts`、`README.md`、`docs/api.md`、`docs/AI/ARCHITECTURE.md`、`docs/AI/SESSION_STATE.md`（并删除多余文档 `docs/Frontend-Design-Skill.md`）
-- 后端与 Worker：`services/api/src/{kvdb/kvdb.service,chromes/chromes.controller,chromes/chromes.service,tasks/kvdb-task.worker,tasks/tasks.controller,tasks/tasks.module,tasks/tasks.service,vnc/vnc-proxy.gateway}.ts`、`services/browser-manager/src/{chrome-lifecycle,docker-client,profile-volumes}.ts`、`services/playwright-worker/src/action-executor.ts`、`services/browser-use-worker/app/{main,agent_runner}.py`
-- Web 控制台：`services/web/src/{lib/session.ts,lib/api-client.ts,lib/ui-helpers.ts,components/HumanInterventionCard.tsx,components/PromptTemplateBar.tsx,components/TaskSubmitForm.tsx,app/api/backend/[...path]/route.ts,app/page.tsx,app/chromes/page.tsx,app/chromes/[id]/page.tsx,app/models/page.tsx,app/profiles/page.tsx,app/tasks/page.tsx,app/tasks/[id]/page.tsx,app/templates/page.tsx}`
-- 测试：`services/api/test/{chromes.service,kvdb-task.worker,tasks.service}.spec.ts`、`services/browser-manager/test/{docker-client,profile-volumes}.spec.ts`、`services/playwright-worker/test/action-executor.spec.ts`、`services/web/test/{auth-proxy,task-ui}.spec.ts`、`tests/e2e/integration-flows.spec.ts`
+- 后端与 Worker：`services/api/src/{app.module,kvdb/kvdb.service,kvdb/schemas,chromes/chromes.controller,chromes/chromes.service,engines/engine-dispatcher.client,schedules/schedules.controller,schedules/schedules.service,tasks/kvdb-task.worker,tasks/tasks.controller,tasks/tasks.module,tasks/tasks.service,vnc/vnc-proxy.gateway}.ts`、`services/browser-manager/src/{chrome-lifecycle,docker-client,profile-volumes}.ts`、`services/playwright-worker/src/{action-executor,cdp-runner,server}.ts`、`services/browser-use-worker/app/{main,agent_runner,artifacts,llm_factory,schemas}.py`
+- Web 控制台：`services/web/src/{lib/session.ts,lib/api-client.ts,lib/ui-helpers.ts,components/AppShell.tsx,components/HumanInterventionCard.tsx,components/Icons.tsx,components/PromptTemplateBar.tsx,components/TaskSubmitForm.tsx,components/VncViewer.tsx,app/api/auth/route.ts,app/api/backend/[...path]/route.ts,app/page.tsx,app/chromes/page.tsx,app/chromes/[id]/page.tsx,app/models/page.tsx,app/profiles/page.tsx,app/schedules/page.tsx,app/tasks/page.tsx,app/tasks/[id]/page.tsx,app/templates/page.tsx}`
+- 测试：`services/api/test/{chromes.service,kvdb-task.worker,schedules.service,tasks.service}.spec.ts`、`services/browser-manager/test/{docker-client,profile-volumes}.spec.ts`、`services/playwright-worker/test/{action-executor,server}.spec.ts`、`services/browser-use-worker/tests/{test_agent_runner,test_llm_factory}.py`、`services/web/test/{api-client,auth-proxy,task-ui}.spec.ts`、`tests/e2e/integration-flows.spec.ts`
 
 ## 已运行的验证命令及结果
-- `pnpm build` / `pnpm lint` / `pnpm -r --if-present typecheck` / 各包 `vitest`：全部通过（`contracts` 7/7、`api` 34/34、`browser-manager` 9/9、`playwright-worker` 4/4、`web` 9/9）
-- `services/browser-use-worker/.venv/bin/{ruff,bandit,python -m pytest}`：全部通过（`ruff` 无告警、`bandit` 0 issues、10/10 pytest passed）
+- `pnpm test` / `pnpm typecheck` / `pnpm lint` / `pnpm build`：全部通过（`contracts` 7/7、`api` 35/35、`browser-manager` 9/9、`playwright-worker` 5/5、`web` 9/9）
+- `services/browser-use-worker/.venv/bin/{python -m pytest,ruff,bandit}`：全部通过（10/10 pytest passed、`ruff` 无告警、`bandit` 0 issues）
 - `bash scripts/check-infra.sh` & `bash scripts/security-check.sh`：基础设施检查与安全脚本运行通过（上游传递依赖存在 `pnpm audit` 既有告警，脚本已放行输出）
-- 全栈 Docker 镜像重建（`chrome-base`、`api`、`browser-manager`、`web`）并实机验证通过：
-  - `pnpm test:e2e tests/e2e/smoke.spec.ts`：PASS（1/1）
-  - `pnpm test:e2e tests/e2e/integration-flows.spec.ts`：PASS（4/4）
-  - `pnpm test:security`：PASS（4/4）
-  - 实机 `curl` 烟测 `GET /api/v1/audit-logs?limit=3` 与 `GET /api/v1/tasks/:id/history` 返回真实 `tok_*` 操作者与完整 `taskEvents` 时间线。
+- 上轮全栈 Docker E2E/安全测试基线：`smoke.spec.ts`（1/1）、`integration-flows.spec.ts`（4/4）、`tests/security/audit.spec.ts`（4/4）；本轮代码改动后尚未重新执行 Docker 全栈镜像重建与实机 E2E。
 
 ## 未解决问题与风险假设
 1. 遵循工程规范未执行 `git commit` / `git push`，所有变更保留在工作区等待确认。

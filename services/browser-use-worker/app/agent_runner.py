@@ -327,6 +327,7 @@ class AgentRunner:
         request: EngineExecuteRequest,
         *,
         is_cancelled: Callable[[str], bool],
+        on_progress: Callable[[dict[str, Any]], None] | None = None,
     ) -> EngineExecuteResponse:
         if is_cancelled(request.taskId):
             return EngineExecuteResponse(
@@ -412,11 +413,77 @@ class AgentRunner:
                 )
 
                 async def _watch_cancel() -> None:
+                    last_sig: tuple[int, str | None] | None = None
                     while not run_task.done():
                         if is_cancelled(request.taskId):
                             run_task.cancel()
                             return
-                        await asyncio.sleep(0.1)
+                        if on_progress is not None and agent is not None:
+                            rec = getattr(getattr(agent, "_reports", None), "rec", None)
+                            if rec is not None:
+                                steps = getattr(rec, "steps", None) or []
+                                where = getattr(rec, "where", None)
+                                sig = (len(steps), str(where) if where else None)
+                                if sig != last_sig:
+                                    last_sig = sig
+                                    logs: list[ExecutionLogEntry] = []
+                                    for idx, s in enumerate(steps, start=1):
+                                        helpers = list(getattr(s, "helpers", None) or [])
+                                        tools = list(getattr(s, "tools", None) or [])
+                                        host = getattr(s, "host", None)
+                                        err = getattr(s, "err", None)
+                                        act_name = (
+                                            ", ".join(helpers)
+                                            if helpers
+                                            else (", ".join(tools) if tools else "ai_step")
+                                        )
+                                        detail_parts = []
+                                        if host:
+                                            detail_parts.append(str(host))
+                                        if err:
+                                            detail_parts.append(f"err={err}")
+                                        logs.append(
+                                            ExecutionLogEntry(
+                                                step=idx,
+                                                timestamp=_now_iso(),
+                                                action=act_name,
+                                                status="error" if err else "ok",
+                                                detail=" · ".join(detail_parts)
+                                                if detail_parts
+                                                else None,
+                                            )
+                                        )
+                                    cur_step = len(steps)
+                                    if where == "model":
+                                        phase_label = "Thinking (LLM)"
+                                    elif where == "cell":
+                                        phase_label = "Executing browser action"
+                                    else:
+                                        phase_label = "Running"
+                                    last_detail = (
+                                        logs[-1].detail or logs[-1].action
+                                        if logs
+                                        else "Initializing AI agent"
+                                    )
+                                    act_label = where or (logs[-1].action if logs else "ai_step")
+                                    max_steps = request.limits.maxSteps
+                                    detail_msg = (
+                                        f"Step {cur_step}/{max_steps} "
+                                        f"({phase_label}): {last_detail}"
+                                    )
+                                    on_progress(
+                                        {
+                                            "taskId": request.taskId,
+                                            "running": True,
+                                            "step": cur_step,
+                                            "maxSteps": max_steps,
+                                            "action": act_label,
+                                            "detail": detail_msg,
+                                            "logs": logs,
+                                            "updatedAt": _now_iso(),
+                                        }
+                                    )
+                        await asyncio.sleep(0.25)
 
                 cancel_watcher = asyncio.create_task(_watch_cancel())
                 try:
@@ -463,6 +530,9 @@ class AgentRunner:
                 _inspect_cdp_metadata, request.cdpWsUrl, request.targetId
             )
             screenshot_bytes = extract_last_message_screenshot(messages)
+            if not screenshot_bytes and browser is not None and hasattr(browser, "_screenshot"):
+                with contextlib.suppress(Exception):
+                    screenshot_bytes = await asyncio.to_thread(browser._screenshot, 5.0)
             artifacts = collect_agent_artifacts(
                 task_id=request.taskId,
                 screenshot_bytes=screenshot_bytes,

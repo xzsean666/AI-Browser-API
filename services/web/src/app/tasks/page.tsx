@@ -15,7 +15,7 @@ import { useCallback, useEffect, useState } from "react";
 import { RefreshIcon, TaskIcon } from "@/components/Icons";
 import { TaskSubmitForm } from "@/components/TaskSubmitForm";
 import { ApiClientError, apiClient } from "@/lib/api-client";
-import { describeTaskStatus, formatShortTimestamp } from "@/lib/ui-helpers";
+import { describeTaskStatus, formatShortTimestamp, isTaskLiveStatus } from "@/lib/ui-helpers";
 
 export default function TasksPage() {
   const router = useRouter();
@@ -30,43 +30,61 @@ export default function TasksPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  const loadTasksOnly = useCallback(async () => {
     try {
-      const [taskList, queueStats, chromeList, profileList, modelList, engineList] = await Promise.all([
+      const [taskList, queueStats] = await Promise.all([
         apiClient.listTasks(statusFilter ? { status: statusFilter } : undefined),
         apiClient.getTaskStats(),
-        apiClient.listChromes(),
-        apiClient.listProfiles(),
-        apiClient.listModels(),
-        apiClient.listEngines(),
       ]);
       setTasks(taskList);
       setStats(queueStats);
-      setChromes(chromeList);
-      setProfiles(profileList);
-      setModels(modelList);
-      setEngines(engineList);
       setError(null);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Failed to load task center");
     }
   }, [statusFilter]);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const loadMetadata = useCallback(async () => {
+    try {
+      const [chromeList, profileList, modelList, engineList] = await Promise.all([
+        apiClient.listChromes(),
+        apiClient.listProfiles(),
+        apiClient.listModels(),
+        apiClient.listEngines(),
+      ]);
+      setChromes(chromeList);
+      setProfiles(profileList);
+      setModels(modelList);
+      setEngines(engineList);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Failed to load task metadata");
+    }
+  }, []);
 
-  const hasInFlightTasks = tasks.some(
+  const load = useCallback(async () => {
+    await Promise.all([loadTasksOnly(), loadMetadata()]);
+  }, [loadTasksOnly, loadMetadata]);
+
+  useEffect(() => {
+    void loadMetadata();
+  }, [loadMetadata]);
+
+  useEffect(() => {
+    void loadTasksOnly();
+  }, [loadTasksOnly]);
+
+  const liveTasks = tasks.filter((t) => isTaskLiveStatus(t.status));
+  const hasInFlightTasks = liveTasks.some(
     (t) => t.status === "queued" || t.status === "running" || t.status === "verifying",
   );
 
   useEffect(() => {
     if (!autoRefresh || !hasInFlightTasks) return;
     const timer = setTimeout(() => {
-      void load();
+      void loadTasksOnly();
     }, 3000);
     return () => clearTimeout(timer);
-  }, [autoRefresh, hasInFlightTasks, load]);
+  }, [autoRefresh, hasInFlightTasks, loadTasksOnly]);
 
   async function handleCleanupOld() {
     if (!window.confirm("Clean up terminal tasks (and their artifacts) older than 7 days?")) return;
@@ -75,7 +93,7 @@ export default function TasksPage() {
     try {
       const res = await apiClient.cleanupTasks(7);
       setMessage(`Cleaned up ${res.deletedCount} completed/failed task(s) older than ${res.olderThanDays} day(s).`);
-      await load();
+      await loadTasksOnly();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Failed to clean up tasks");
     }
@@ -86,7 +104,7 @@ export default function TasksPage() {
     setError(null);
     try {
       await apiClient.deleteTask(taskId);
-      await load();
+      await loadTasksOnly();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Failed to delete task");
     }
@@ -147,13 +165,82 @@ export default function TasksPage() {
         </section>
       )}
 
+      {liveTasks.length > 0 && (
+        <div className="card animate-enter delay-1" style={{ borderColor: "rgba(99, 102, 241, 0.35)" }}>
+          <div className="card-header">
+            <h3 className="card-title">
+              <span className="status-dot pulse" />
+              Live &amp; Active Tasks ({liveTasks.length})
+            </h3>
+            <span className="muted" style={{ fontSize: 12 }}>
+              Auto-updating every 3s · Click Observe to watch live steps &amp; remote desktop
+            </span>
+          </div>
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Task</th>
+                  <th>Status</th>
+                  <th>Progress / Current Step</th>
+                  <th>Chrome &amp; AI</th>
+                  <th>Observe</th>
+                </tr>
+              </thead>
+              <tbody>
+                {liveTasks.map((t) => {
+                  const st = describeTaskStatus(t.status);
+                  const pct = t.progress ?? 0;
+                  return (
+                    <tr key={t.taskId}>
+                      <td>
+                        <Link href={`/tasks/${t.taskId}`} className="link-accent">
+                          <code>{t.taskId}</code>
+                        </Link>
+                      </td>
+                      <td>
+                        <span className={`badge ${st.badgeClass}`}>
+                          {st.pulse && <span className="status-dot pulse" />}
+                          {t.status}
+                        </span>
+                      </td>
+                      <td>
+                        <div style={{ fontSize: 12.5 }}>{t.currentStep ?? "Waiting..."}</div>
+                        {t.progress !== undefined && (
+                          <div style={{ marginTop: 4, height: 4, background: "var(--surface-2)", borderRadius: 2, overflow: "hidden", maxWidth: 220 }}>
+                            <div style={{ width: `${pct}%`, height: "100%", background: "var(--accent-bright)" }} />
+                          </div>
+                        )}
+                      </td>
+                      <td className="muted" style={{ fontSize: 12 }}>
+                        <code>{t.chromeId}</code> · <code>{t.model ?? "auto"}</code>
+                      </td>
+                      <td>
+                        <div className="row" style={{ gap: 6 }}>
+                          <Link href={`/tasks/${t.taskId}`} className="btn sm">
+                            Observe Live
+                          </Link>
+                          <Link href={`/chromes/${t.chromeId}`} className="btn secondary sm">
+                            Desktop
+                          </Link>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       <TaskSubmitForm
         chromes={chromes}
         profiles={profiles}
         models={models}
         engines={engines}
         onSubmitted={async (taskId) => {
-          await load();
+          await loadTasksOnly();
           router.push(`/tasks/${taskId}`);
         }}
       />
@@ -175,11 +262,13 @@ export default function TasksPage() {
               <option value="">All Statuses</option>
               <option value="queued">queued</option>
               <option value="running">running</option>
+              <option value="verifying">verifying</option>
               <option value="waiting_login">waiting_login</option>
               <option value="waiting_verification">waiting_verification</option>
               <option value="waiting_human">waiting_human</option>
               <option value="success">success</option>
               <option value="failed">failed</option>
+              <option value="timeout">timeout</option>
               <option value="cancelled">cancelled</option>
             </select>
             <button type="button" className="btn secondary sm" onClick={() => void handleCleanupOld()}>
@@ -236,17 +325,20 @@ export default function TasksPage() {
                         {formatShortTimestamp(t.createdAt)}
                       </td>
                       <td>
-                        {TerminalTaskStatuses.has(t.status) ? (
-                          <button
-                            type="button"
-                            className="btn danger sm"
-                            onClick={() => void handleDeleteTask(t.taskId)}
-                          >
-                            Delete
-                          </button>
-                        ) : (
-                          <span className="muted">-</span>
-                        )}
+                        <div className="row" style={{ gap: 6 }}>
+                          <Link href={`/tasks/${t.taskId}`} className="btn secondary sm">
+                            {isTaskLiveStatus(t.status) ? "Observe" : "Detail"}
+                          </Link>
+                          {TerminalTaskStatuses.has(t.status) && (
+                            <button
+                              type="button"
+                              className="btn danger sm"
+                              onClick={() => void handleDeleteTask(t.taskId)}
+                            >
+                              Delete
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );

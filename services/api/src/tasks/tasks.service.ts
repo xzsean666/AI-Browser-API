@@ -80,6 +80,8 @@ export class TasksService {
       model: rec.modelName ?? rec.modelId,
       modelId: rec.modelId,
       engine: rec.engineId,
+      progress: rec.progress,
+      currentStep: rec.currentStep,
       summary: rec.summary,
       data: rec.data,
       verification: rec.verification,
@@ -112,23 +114,42 @@ export class TasksService {
       }
     }
 
-    const chrome = await this.chromesService.getChromeRecord(input.chromeId);
+    let resolvedChromeId = input.chromeId?.trim() || "";
+    if (!resolvedChromeId && input.profileId) {
+      const profile = await this.kvdb.profiles.get(input.profileId);
+      if (!profile) {
+        throw new AppHttpException(404, "ELEMENT_NOT_FOUND", `Profile '${input.profileId}' not found`);
+      }
+      if (!profile.boundChromeId) {
+        throw new AppHttpException(
+          409,
+          "CHROME_UNAVAILABLE",
+          `Profile '${input.profileId}' is not bound to any Chrome instance`,
+        );
+      }
+      resolvedChromeId = profile.boundChromeId;
+    }
+    if (!resolvedChromeId) {
+      throw new AppHttpException(400, "VALIDATION_ERROR", "Either chromeId or profileId is required");
+    }
+
+    const chrome = await this.chromesService.getChromeRecord(resolvedChromeId);
     if (chrome.status !== "running" && chrome.status !== "starting") {
       throw new AppHttpException(
         409,
         "CHROME_UNAVAILABLE",
-        `Chrome '${input.chromeId}' is not running (status=${chrome.status})`,
+        `Chrome '${resolvedChromeId}' is not running (status=${chrome.status})`,
       );
     }
 
     if (input.tabId && chrome.status === "running") {
       try {
-        const tabs = await this.chromesService.listTabs(input.chromeId);
+        const tabs = await this.chromesService.listTabs(resolvedChromeId);
         if (Array.isArray(tabs) && !tabs.some((t) => t.targetId === input.tabId || t.id === input.tabId)) {
           throw new AppHttpException(
             404,
             "ELEMENT_NOT_FOUND",
-            `TAB_NOT_FOUND: Tab '${input.tabId}' does not exist on Chrome '${input.chromeId}'`,
+            `TAB_NOT_FOUND: Tab '${input.tabId}' does not exist on Chrome '${resolvedChromeId}'`,
           );
         }
       } catch (err) {
@@ -192,7 +213,7 @@ export class TasksService {
       const record: TaskRecordValue = {
         taskId,
         status: "queued",
-        chromeId: input.chromeId,
+        chromeId: resolvedChromeId,
         tabId: input.tabId ?? null,
         tabStrategy: input.tabId ? "target" : (input.tabStrategy ?? "active"),
         mode: input.mode,
@@ -240,7 +261,14 @@ export class TasksService {
       };
 
       await this.kvdb.tasks.set(taskId, record, { keys });
-      await this.recordTaskEvent(taskId, "task.queued", "queued", "Task accepted and queued");
+      await this.recordTaskEvent(
+        taskId,
+        "task.queued",
+        "queued",
+        "Task accepted and queued",
+        undefined,
+        this.toStatusDto(record),
+      );
 
       const queuePriority = Math.max(0, 100 - (input.priority ?? 5));
       await this.kvdb.taskQueue.push(
@@ -390,6 +418,7 @@ export class TasksService {
       where: {
         status: { $in: Array.from(TerminalTaskStatuses) },
       },
+      sort: [{ path: "createdAtMs", direction: "asc" }],
       limit: 500,
     });
 
@@ -487,12 +516,19 @@ export class TasksService {
     if (wasRunning && this.engineDispatcher) {
       const engine = await this.kvdb.engines.get(updated.engineId);
       if (engine) {
-        await this.engineDispatcher.cancel(engine.url, taskId).catch(() => {});
+        await Promise.resolve(this.engineDispatcher.cancel(engine.url, taskId)).catch(() => {});
       }
     }
 
     await this.kvdb.recordAuditLog(actor, "task.cancel", taskId, { previousStatus: current.status });
-    await this.recordTaskEvent(taskId, "task.cancelled", "cancelled", "Task cancelled");
+    await this.recordTaskEvent(
+      taskId,
+      "task.cancelled",
+      "cancelled",
+      "Task cancelled",
+      undefined,
+      this.toStatusDto(updated),
+    );
     return this.toStatusDto(updated);
   }
 
@@ -629,7 +665,14 @@ export class TasksService {
     });
     await this.chromesService.setControlMode(updated.chromeId, "idle").catch(() => {});
     await this.kvdb.recordAuditLog(actor, "task.reject", taskId, { note: message });
-    await this.recordTaskEvent(taskId, "task.rejected", "failed", message);
+    await this.recordTaskEvent(
+      taskId,
+      "task.rejected",
+      "failed",
+      message,
+      undefined,
+      this.toStatusDto(updated),
+    );
 
     return this.toStatusDto(updated);
   }
@@ -669,6 +712,8 @@ export class TasksService {
       `task.${attemptReason}`,
       "queued",
       `Task re-queued after human ${attemptReason}`,
+      undefined,
+      this.toStatusDto(updated),
     );
 
     await this.kvdb.taskQueue.push(
@@ -757,6 +802,7 @@ export class TasksService {
     status: TaskStatus,
     message: string,
     payload?: Record<string, unknown>,
+    statusDto?: TaskStatusDto,
   ): Promise<void> {
     const id = `evt_${crypto.randomUUID().replace(/-/g, "").slice(0, 14)}`;
     const now = new Date().toISOString();
@@ -768,11 +814,16 @@ export class TasksService {
       )
       .catch(() => {});
 
-    const current = await this.kvdb.tasks.get(taskId).catch(() => undefined);
-    if (current) {
+    const dto =
+      statusDto ??
+      (await this.kvdb.tasks
+        .get(taskId)
+        .then((rec) => (rec ? this.toStatusDto(rec) : null))
+        .catch(() => null));
+    if (dto) {
       await this.kvdb.db
         .pubsub()
-        .publish(`task:${taskId}`, this.toStatusDto(current))
+        .publish(`task:${taskId}`, dto)
         .catch(() => {});
     }
   }

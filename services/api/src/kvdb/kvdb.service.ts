@@ -24,6 +24,7 @@ import {
   MODELS_SCHEMA,
   PROFILES_SCHEMA,
   PROMPT_TEMPLATES_SCHEMA,
+  SCHEDULED_TASKS_SCHEMA,
   TASKS_SCHEMA,
   TASK_EVENTS_SCHEMA,
   VNC_TICKETS_SCHEMA,
@@ -41,6 +42,8 @@ import {
   type ProfileRecordValue,
   type PromptTemplateRecordKeys,
   type PromptTemplateRecordValue,
+  type ScheduledTaskRecordKeys,
+  type ScheduledTaskRecordValue,
   type TaskEventKeys,
   type TaskEventValue,
   type TaskRecordKeys,
@@ -56,6 +59,10 @@ export interface BrowserTaskJobPayload {
 
 export interface EngineHealthJobPayload {
   type: "engine_health_check";
+}
+
+export interface ScheduledTaskJobPayload {
+  scheduleId: string;
 }
 
 export const KVDB_OPTIONS = Symbol("KVDB_OPTIONS");
@@ -81,9 +88,11 @@ export class KvdbService implements OnModuleInit, OnModuleDestroy {
   readonly artifacts: Table<unknown>;
   readonly vncTickets: Table<VncTicketValue, VncTicketKeys>;
   readonly promptTemplates: Table<PromptTemplateRecordValue, PromptTemplateRecordKeys>;
+  readonly scheduledTasks: Table<ScheduledTaskRecordValue, ScheduledTaskRecordKeys>;
 
   readonly taskQueue: Queue<BrowserTaskJobPayload>;
   readonly engineHealthQueue: Queue<EngineHealthJobPayload>;
+  readonly scheduledTaskQueue: Queue<ScheduledTaskJobPayload>;
 
   constructor(
     @Optional() @Inject(Symbol.for("API_CONFIG")) apiConfig?: ApiConfig,
@@ -152,6 +161,13 @@ export class KvdbService implements OnModuleInit, OnModuleDestroy {
         autoBatch: false,
       },
     );
+    this.scheduledTasks = this.db.table<ScheduledTaskRecordValue, ScheduledTaskRecordKeys>(
+      "scheduled_tasks",
+      {
+        schema: SCHEDULED_TASKS_SCHEMA,
+        autoBatch: false,
+      },
+    );
 
     // High-throughput micro-batched logs/audit tables
     this.taskEvents = this.db.table<TaskEventValue, TaskEventKeys>("task_events", {
@@ -172,6 +188,11 @@ export class KvdbService implements OnModuleInit, OnModuleDestroy {
     this.engineHealthQueue = this.db.queue<EngineHealthJobPayload>("engine_health", {
       defaultVisibilityTimeoutMs: 15_000,
       defaultMaxAttempts: 2,
+    });
+
+    this.scheduledTaskQueue = this.db.queue<ScheduledTaskJobPayload>("scheduled_tasks", {
+      defaultVisibilityTimeoutMs: 60_000,
+      defaultMaxAttempts: 1,
     });
   }
 

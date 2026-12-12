@@ -69,6 +69,23 @@ export function buildPlaywrightWorkerServer(
     return reply.status(200).send(result);
   });
 
+  app.get<{ Params: { taskId: string } }>("/v1/tasks/:taskId/progress", async (req) => {
+    const progress = runner.getProgress(req.params.taskId);
+    if (progress) {
+      return progress;
+    }
+    return {
+      taskId: req.params.taskId,
+      running: false,
+      step: 0,
+      maxSteps: null,
+      action: null,
+      detail: null,
+      logs: [],
+      updatedAt: new Date().toISOString(),
+    };
+  });
+
   app.post<{ Params: { taskId: string } }>("/v1/tasks/:taskId/cancel", async (req) => {
     const cancelled = runner.cancel(req.params.taskId);
     return { taskId: req.params.taskId, cancelled };

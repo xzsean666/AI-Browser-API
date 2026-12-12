@@ -84,7 +84,7 @@ describe("KvdbTaskWorker (Chrome Mutex, Delay Reschedule & Human Approve/Reject)
 
       const dispatcherMock = {
         execute: executeMock,
-        cancel: vi.fn(),
+        cancel: vi.fn().mockResolvedValue({ cancelled: true }),
       } as unknown as EngineDispatcherClient;
 
       const profiles = new ProfilesService(kvdb, bmMock);
@@ -256,7 +256,7 @@ describe("KvdbTaskWorker (Chrome Mutex, Delay Reschedule & Human Approve/Reject)
 
       const dispatcherMock = {
         execute: executeMock,
-        cancel: vi.fn(),
+        cancel: vi.fn().mockResolvedValue({ cancelled: true }),
       } as unknown as EngineDispatcherClient;
 
       const models = new ModelsService(kvdb, new CryptoService(undefined, hexKey));
@@ -377,6 +377,91 @@ describe("KvdbTaskWorker (Chrome Mutex, Delay Reschedule & Human Approve/Reject)
       const deletedModelRes = await tasks.getTaskResult(tDeletedModel.taskId);
       expect(deletedModelRes.status).toBe("failed");
       expect(deletedModelRes.error?.code).toBe("MODEL_ERROR");
+      expect((await chromes.getChrome("chr_rec")).controlMode).toBe("idle");
+
+      // 5. Mid-flight getCdpWsUrl failure resets ai_busy back to idle and marks task failed
+      vi.spyOn(bmMock, "getChromeStatus").mockRejectedValueOnce(
+        new AppHttpException(503, "CHROME_UNAVAILABLE", "CDP down", undefined, true),
+      );
+      const tCdpFail = await tasks.createTask({
+        chromeId: "chr_rec",
+        tabStrategy: "active",
+        mode: "actions",
+        actions: [{ type: "goto", url: "https://example.com" }],
+      });
+      await expect(
+        worker.processJob({
+          id: "j_cdp_fail",
+          state: "active",
+          priority: 95,
+          runAt: Date.now(),
+          attempts: 1,
+          maxAttempts: 3,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          payload: { taskId: tCdpFail.taskId },
+        }),
+      ).rejects.toThrow("CDP down");
+      expect((await chromes.getChrome("chr_rec")).controlMode).toBe("idle");
+
+      // Attempt 3/3 (exhausted) marks task failed instead of staying running
+      vi.spyOn(bmMock, "getChromeStatus").mockRejectedValueOnce(
+        new AppHttpException(503, "CHROME_UNAVAILABLE", "CDP permanently down", undefined, true),
+      );
+      await worker.processJob({
+        id: "j_cdp_fail_final",
+        state: "active",
+        priority: 95,
+        runAt: Date.now(),
+        attempts: 3,
+        maxAttempts: 3,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        payload: { taskId: tCdpFail.taskId },
+      });
+      const cdpFailRes = await tasks.getTaskResult(tCdpFail.taskId);
+      expect(cdpFailRes.status).toBe("failed");
+      expect(cdpFailRes.error?.code).toBe("CHROME_UNAVAILABLE");
+      expect((await chromes.getChrome("chr_rec")).controlMode).toBe("idle");
+
+      // 6. Task cancelled while verifying must remain cancelled instead of being overwritten
+      executeMock.mockResolvedValueOnce({
+        taskId: "",
+        executionStatus: "completed",
+        targetId: "T1",
+        finalUrl: "https://example.com",
+        summary: "Done",
+        artifacts: [],
+        executionLog: [],
+      });
+      const tCancelVerify = await tasks.createTask({
+        chromeId: "chr_rec",
+        tabStrategy: "active",
+        mode: "actions",
+        actions: [{ type: "goto", url: "https://example.com" }],
+      });
+      const analyzerInstance = (worker as unknown as { resultAnalyzer: ResultAnalyzerService }).resultAnalyzer;
+      vi.spyOn(analyzerInstance, "analyze").mockImplementationOnce(async () => {
+        await tasks.cancelTask(tCancelVerify.taskId);
+        return {
+          finalStatus: "success",
+          success: true,
+          verification: { mode: "rule", passed: true, confidence: 1, reason: "ok", checks: [] },
+          error: null,
+        };
+      });
+      await worker.processJob({
+        id: "j_cancel_verify",
+        state: "active",
+        priority: 95,
+        runAt: Date.now(),
+        attempts: 1,
+        maxAttempts: 3,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        payload: { taskId: tCancelVerify.taskId },
+      });
+      expect((await tasks.getTaskStatus(tCancelVerify.taskId)).status).toBe("cancelled");
       expect((await chromes.getChrome("chr_rec")).controlMode).toBe("idle");
     } finally {
       await kvdb.onModuleDestroy();

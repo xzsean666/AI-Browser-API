@@ -73,13 +73,22 @@ export function VncViewer({
     setClipHint(null);
     setStatus("connecting");
     try {
-      const session = await apiClient.createVncSession(chromeId);
-      const wsUrl = buildVncWebSocketUrl(session.wsPath, {
-        protocol: window.location.protocol,
-        hostname: window.location.hostname,
-        port: window.location.port,
-        host: window.location.host,
-      });
+      const [session, authStatus] = await Promise.all([
+        apiClient.createVncSession(chromeId),
+        process.env.NEXT_PUBLIC_API_WS_URL
+          ? Promise.resolve(null)
+          : apiClient.getAuthStatus().catch(() => null),
+      ]);
+      const wsUrl = buildVncWebSocketUrl(
+        session.wsPath,
+        {
+          protocol: window.location.protocol,
+          hostname: window.location.hostname,
+          port: window.location.port,
+          host: window.location.host,
+        },
+        authStatus?.apiWsUrl ?? process.env.NEXT_PUBLIC_API_WS_URL,
+      );
 
       // @ts-expect-error -- @novnc/novnc does not bundle TypeScript declarations
       const mod = (await import("@novnc/novnc")) as unknown as {

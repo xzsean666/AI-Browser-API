@@ -70,6 +70,8 @@ def create_llm(model: EngineModelPayload) -> Any:
             return ChatOpenAI(model=model_name, api_key=api_key, base_url=base_url)
 
         if model.provider == ModelProvider.GEMINI:
+            if base_url and "/openai" in base_url:
+                return ChatOpenAI(model=model_name, api_key=api_key, base_url=base_url)
             return ChatGoogle(model=model_name, api_key=api_key)
 
         raise LlmConfigError(f"Unsupported model provider: {model.provider}")

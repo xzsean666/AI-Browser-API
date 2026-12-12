@@ -1,16 +1,18 @@
 "use client";
 
-import type { TaskEventDto, UnifiedTaskResult } from "@ai-browser/contracts";
+import type { ChromeDto, TaskEventDto, UnifiedTaskResult } from "@ai-browser/contracts";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { HumanInterventionCard } from "@/components/HumanInterventionCard";
 import { RefreshIcon, TaskIcon } from "@/components/Icons";
+import { VncViewer } from "@/components/VncViewer";
 import { ApiClientError, apiClient } from "@/lib/api-client";
 import {
   buildTaskCurlCommand,
   describeTaskStatus,
   formatShortTimestamp,
+  isTaskLiveStatus,
   toBffArtifactUrl,
 } from "@/lib/ui-helpers";
 
@@ -19,7 +21,9 @@ export default function TaskDetailPage() {
   const router = useRouter();
   const taskId = params.id;
   const [result, setResult] = useState<UnifiedTaskResult | null>(null);
+  const [chrome, setChrome] = useState<ChromeDto | null>(null);
   const [history, setHistory] = useState<TaskEventDto[]>([]);
+  const [showLiveDesktop, setShowLiveDesktop] = useState(false);
   const [copyHint, setCopyHint] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -32,6 +36,8 @@ export default function TaskDetailPage() {
       ]);
       setResult(res);
       setHistory(events);
+      const chr = await apiClient.getChrome(res.chromeId).catch(() => null);
+      setChrome(chr);
       setError(null);
       return res;
     } catch (err) {
@@ -160,9 +166,45 @@ export default function TaskDetailPage() {
                   {result.tabId ? <> · Tab: <code>{result.tabId}</code></> : null}
                   {result.model ? <> · Model: <code>{result.model}</code></> : null}
                 </div>
+                {(isTaskLiveStatus(result.status) || result.currentStep) && (
+                  <div style={{ marginTop: 10 }}>
+                    <div className="muted" style={{ fontSize: 12.5 }}>
+                      <strong>Live Step:</strong> {result.currentStep ?? result.status}
+                      {result.progress !== undefined ? ` (${result.progress}%)` : ""}
+                    </div>
+                    {result.progress !== undefined && (
+                      <div
+                        style={{
+                          marginTop: 6,
+                          height: 6,
+                          background: "var(--surface-2)",
+                          borderRadius: 3,
+                          overflow: "hidden",
+                          maxWidth: 420,
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: `${result.progress}%`,
+                            height: "100%",
+                            background: result.status === "failed" ? "var(--err-text)" : "var(--accent-bright)",
+                            transition: "width 0.3s ease",
+                          }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="row">
+                <button
+                  type="button"
+                  className={`btn ${showLiveDesktop ? "" : "secondary"} sm`}
+                  onClick={() => setShowLiveDesktop((v) => !v)}
+                >
+                  {showLiveDesktop ? "Hide Live Browser" : "Watch Browser Live"}
+                </button>
                 <button
                   type="button"
                   className="btn secondary sm"
@@ -212,6 +254,16 @@ export default function TaskDetailPage() {
             onApprove={(note) => handleAction(() => apiClient.approveTask(taskId, note ? { note } : {}))}
             onReject={(note) => handleAction(() => apiClient.rejectTask(taskId, note ? { note } : {}))}
           />
+
+          {showLiveDesktop && (
+            <div style={{ marginBottom: 18 }}>
+              <VncViewer
+                chromeId={result.chromeId}
+                isRunning={chrome?.status === "running"}
+                controlMode={chrome?.controlMode}
+              />
+            </div>
+          )}
 
           {result.error && (
             <div className="card card-alert-err animate-enter">

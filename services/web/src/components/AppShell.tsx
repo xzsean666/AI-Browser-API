@@ -13,6 +13,7 @@ import {
   MenuIcon,
   OverviewIcon,
   ProfileIcon,
+  ScheduleIcon,
   TaskIcon,
   TemplateIcon,
 } from "@/components/Icons";
@@ -28,6 +29,8 @@ function renderNavIcon(href: string) {
       return <ProfileIcon className="nav-icon" />;
     case "/tasks":
       return <TaskIcon className="nav-icon" />;
+    case "/schedules":
+      return <ScheduleIcon className="nav-icon" />;
     case "/templates":
       return <TemplateIcon className="nav-icon" />;
     case "/models":

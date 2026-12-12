@@ -27,8 +27,9 @@ export const NAV_ITEMS = [
   { href: "/chromes", label: "Chromes & GUI" },
   { href: "/profiles", label: "Profiles" },
   { href: "/tasks", label: "Tasks" },
+  { href: "/schedules", label: "Schedules" },
   { href: "/templates", label: "Templates" },
-  { href: "/models", label: "AI Keys / Models" },
+  { href: "/models", label: "AI List / Keys" },
   { href: "/engines", label: "Engines" },
 ] as const;
 
@@ -106,6 +107,26 @@ export function classifyModelEndpoint(model: Pick<ModelDto, "provider" | "baseUr
     return "custom";
   }
   return "official";
+}
+
+export function formatModelOptionLabel(
+  model: Pick<ModelDto, "name" | "provider" | "modelName" | "keyFingerprint" | "apiKeyMasked">,
+): string {
+  const keyTag = model.keyFingerprint
+    ? `Key #${model.keyFingerprint.slice(0, 6)}`
+    : model.apiKeyMasked;
+  return `${model.name} (${model.provider}/${model.modelName} · ${keyTag})`;
+}
+
+export function isTaskLiveStatus(status: TaskStatus): boolean {
+  return (
+    status === "queued" ||
+    status === "running" ||
+    status === "verifying" ||
+    status === "waiting_login" ||
+    status === "waiting_verification" ||
+    status === "waiting_human"
+  );
 }
 
 export function resolveAutoModelSummary(

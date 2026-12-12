@@ -30,6 +30,7 @@ import {
   describeControlMode,
   describeTaskStatus,
   formatBytes,
+  formatModelOptionLabel,
   resolveAutoModelSummary,
   toBffArtifactUrl,
 } from "@/lib/ui-helpers";
@@ -441,7 +442,7 @@ export default function ChromeDetailPage() {
                   <option value="">{autoModelSummary}</option>
                   {models.map((m) => (
                     <option key={m.id} value={m.id}>
-                      {m.name} ({m.provider}/{m.modelName})
+                      {formatModelOptionLabel(m)}
                     </option>
                   ))}
                 </select>

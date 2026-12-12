@@ -22,7 +22,11 @@ function isHttpsRequest(req: NextRequest): boolean {
 export async function GET(req: NextRequest): Promise<NextResponse> {
   const raw = req.cookies.get(SESSION_COOKIE_NAME)?.value;
   const token = unsealSessionToken(raw);
-  return NextResponse.json({ authenticated: Boolean(token) }, { status: 200 });
+  const apiWsUrl = process.env.NEXT_PUBLIC_API_WS_URL?.trim();
+  return NextResponse.json(
+    apiWsUrl ? { authenticated: Boolean(token), apiWsUrl } : { authenticated: Boolean(token) },
+    { status: 200 },
+  );
 }
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
