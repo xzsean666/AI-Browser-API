@@ -75,6 +75,9 @@ grep '^API_TOKENS=' /ssd0/git/AI-Browser-API/.env
 所有命令均在 `/ssd0/git/AI-Browser-API` 目录下执行：
 
 ```bash
+# 代码更新后一键重新构建、部署并执行健康检查（支持 --git-pull / --skip-chrome-base / --no-cache / --dry-run）
+bash scripts/deploy.sh
+
 # 查看容器运行与健康状态
 docker compose ps
 
@@ -93,6 +96,11 @@ bash scripts/check-infra.sh
 # 停止全栈服务（保留 ./data 持久化数据）
 docker compose down
 ```
+
+### 5.1 开机自启说明
+
+- **核心服务随机器开机自动启动**：本机 `docker.service` 与 `containerd.service` 已启用开机自启（`enabled`），[`docker-compose.yml`](../docker-compose.yml) 中 6 个核心常驻服务（`docker-socket-proxy`、`browser-manager`、`playwright-worker`、`browser-use-worker`、`api`、`web`，以及启用 `--profile postgres` 时的 `postgres`）均配置了 `restart: unless-stopped`。只要未手动执行 `docker compose down` 或 `docker compose stop`，机器重启后 Docker 会自动拉起全套核心服务（`data-init` 为一次性初始化容器，`restart: "no"`，退出码 `0` 属正常状态）。
+- **动态 `chrome-*` 浏览器容器按需启动**：由 `browser-manager` 动态创建的受管浏览器容器默认策略为 `on-failure`（最多重试 3 次），宿主机正常关机重启后不会自动拉起，开机后由 `api` 对账同步为 `stopped` 状态；其 Profile 登录态保存在 `./data/browsers/chrome/profiles/` 不会丢失，可通过 Web 控制台、API `POST /api/v1/chromes/:id/start` 或带 `autoStartChrome: true` 的定时任务按需启动。
 
 ---
 
