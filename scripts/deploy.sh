@@ -98,6 +98,29 @@ run_cmd() {
   "$@"
 }
 
+resolve_docker_bridge_gateway() {
+  local gw
+  gw="$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || true)"
+  if [ -n "${gw}" ] && [ "${gw}" != "<no value>" ]; then
+    printf '%s' "${gw}"
+  else
+    printf '172.17.0.1'
+  fi
+}
+
+rewrite_proxy_for_docker_build() {
+  local proxy_url="$1"
+  local gateway="$2"
+  if [ -z "${proxy_url}" ]; then
+    return 0
+  fi
+  printf '%s' "${proxy_url}" | sed -E 's#(://)([^/@]+@)?(127\.0\.0\.1|localhost|host\.docker\.internal)([:/]|$)#\1\2'"${gateway}"'\4#'
+}
+
+mask_proxy_url() {
+  printf '%s' "$1" | sed -E 's#(://)[^/@]+@#\1***@#'
+}
+
 cd "${ROOT_DIR}"
 
 echo "[1/5] Checking prerequisites and infrastructure..."
@@ -122,6 +145,29 @@ BUILD_HTTP_PROXY="$(read_env_value BUILD_HTTP_PROXY "")"
 BUILD_HTTPS_PROXY="$(read_env_value BUILD_HTTPS_PROXY "")"
 BUILD_NO_PROXY="$(read_env_value BUILD_NO_PROXY "localhost,127.0.0.1")"
 API_TOKENS="$(read_env_value API_TOKENS "")"
+
+DOCKER_BRIDGE_GW="$(resolve_docker_bridge_gateway)"
+if [ -z "${BUILD_HTTP_PROXY}" ]; then
+  BUILD_HTTP_PROXY="${HTTP_PROXY:-${http_proxy:-}}"
+fi
+if [ -z "${BUILD_HTTPS_PROXY}" ]; then
+  BUILD_HTTPS_PROXY="${HTTPS_PROXY:-${https_proxy:-}}"
+fi
+if [ -z "${BUILD_HTTP_PROXY}" ] && [ -z "${BUILD_HTTPS_PROXY}" ]; then
+  FALLBACK_CHROME_PROXY="$(read_env_value CHROME_PROXY "")"
+  if [[ "${FALLBACK_CHROME_PROXY}" =~ ^https?:// ]]; then
+    BUILD_HTTP_PROXY="${FALLBACK_CHROME_PROXY}"
+    BUILD_HTTPS_PROXY="${FALLBACK_CHROME_PROXY}"
+  fi
+fi
+
+BUILD_HTTP_PROXY="$(rewrite_proxy_for_docker_build "${BUILD_HTTP_PROXY}" "${DOCKER_BRIDGE_GW}")"
+BUILD_HTTPS_PROXY="$(rewrite_proxy_for_docker_build "${BUILD_HTTPS_PROXY}" "${DOCKER_BRIDGE_GW}")"
+export BUILD_HTTP_PROXY BUILD_HTTPS_PROXY BUILD_NO_PROXY
+
+if [ -n "${BUILD_HTTP_PROXY}" ] || [ -n "${BUILD_HTTPS_PROXY}" ]; then
+  echo "Using Docker build proxy (HTTP=$(mask_proxy_url "${BUILD_HTTP_PROXY:-none}"), HTTPS=$(mask_proxy_url "${BUILD_HTTPS_PROXY:-none}"))."
+fi
 
 COMPOSE_ARGS=()
 if [ "${KVDB_DRIVER}" = "postgresql" ]; then
@@ -191,7 +237,7 @@ if command -v curl >/dev/null 2>&1; then
     local attempts=10
     local i
     for i in $(seq 1 "${attempts}"); do
-      if curl -fsS "$url" >/dev/null 2>&1; then
+      if curl --noproxy 127.0.0.1,localhost -fsS "$url" >/dev/null 2>&1; then
         return 0
       fi
       sleep 1
@@ -203,7 +249,7 @@ if command -v curl >/dev/null 2>&1; then
     echo "ERROR: API health check failed at http://127.0.0.1:${API_PORT}/api/v1/health" >&2
     exit 1
   fi
-  HEALTH_JSON="$(curl -fsS "http://127.0.0.1:${API_PORT}/api/v1/health")"
+  HEALTH_JSON="$(curl --noproxy 127.0.0.1,localhost -fsS "http://127.0.0.1:${API_PORT}/api/v1/health")"
   echo "API health OK: ${HEALTH_JSON}"
 
   if ! check_url "http://127.0.0.1:${WEB_PORT}/login"; then
@@ -216,9 +262,9 @@ if command -v curl >/dev/null 2>&1; then
   FIRST_TOKEN="${FIRST_TOKEN#"${FIRST_TOKEN%%[![:space:]]*}"}"
   FIRST_TOKEN="${FIRST_TOKEN%"${FIRST_TOKEN##*[![:space:]]}"}"
   if [ -n "${FIRST_TOKEN}" ] && [ "${FIRST_TOKEN}" != "replace-with-strong-api-token" ]; then
-    AUTH_JSON="$(curl -fsS -H "Authorization: Bearer ${FIRST_TOKEN}" "http://127.0.0.1:${API_PORT}/api/v1/auth/verify")"
+    AUTH_JSON="$(curl --noproxy 127.0.0.1,localhost -fsS -H "Authorization: Bearer ${FIRST_TOKEN}" "http://127.0.0.1:${API_PORT}/api/v1/auth/verify")"
     echo "API auth verify OK: ${AUTH_JSON}"
-    ENGINES_JSON="$(curl -fsS -H "Authorization: Bearer ${FIRST_TOKEN}" "http://127.0.0.1:${API_PORT}/api/v1/engines")"
+    ENGINES_JSON="$(curl --noproxy 127.0.0.1,localhost -fsS -H "Authorization: Bearer ${FIRST_TOKEN}" "http://127.0.0.1:${API_PORT}/api/v1/engines")"
     echo "Engines status: ${ENGINES_JSON}"
   fi
 else
