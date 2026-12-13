@@ -1,12 +1,13 @@
 "use client";
 
-import type { ProfileDto } from "@ai-browser/contracts";
+import type { ProfileDto, ProxyDto } from "@ai-browser/contracts";
 import { type FormEvent, useState } from "react";
 import { ChromeIcon } from "@/components/Icons";
 import { ApiClientError, apiClient } from "@/lib/api-client";
 
 export interface ChromeFormProps {
   profiles: ProfileDto[];
+  proxies?: ProxyDto[];
   onCreated: () => Promise<void> | void;
 }
 
@@ -16,13 +17,20 @@ export function buildCreateChromePayload(state: {
   profileId: string;
   profileName: string;
   autoStart: boolean;
+  autoRestartOnIdle?: boolean;
+  proxyId?: string | null;
 }) {
+  const autoRestartPatch = state.autoRestartOnIdle ? { autoRestartOnIdle: true } : {};
+  const cleanProxyId = state.proxyId?.trim();
+  const proxyPatch = cleanProxyId ? { proxyId: cleanProxyId } : {};
   if (state.profileMode === "existing") {
     return {
       name: state.name.trim(),
       profileMode: "existing" as const,
       profileId: state.profileId,
       autoStart: state.autoStart,
+      ...autoRestartPatch,
+      ...proxyPatch,
     };
   }
   return {
@@ -30,16 +38,20 @@ export function buildCreateChromePayload(state: {
     profileMode: "new" as const,
     ...(state.profileName.trim() ? { profileName: state.profileName.trim() } : {}),
     autoStart: state.autoStart,
+    ...autoRestartPatch,
+    ...proxyPatch,
   };
 }
 
-export function ChromeForm({ profiles, onCreated }: ChromeFormProps) {
+export function ChromeForm({ profiles, proxies = [], onCreated }: ChromeFormProps) {
   const availableProfiles = profiles.filter((p) => !p.boundChromeId);
   const [name, setName] = useState("");
   const [profileMode, setProfileMode] = useState<"new" | "existing">("new");
   const [profileId, setProfileId] = useState(availableProfiles[0]?.id ?? "");
   const [profileName, setProfileName] = useState("");
+  const [proxyId, setProxyId] = useState("");
   const [autoStart, setAutoStart] = useState(true);
+  const [autoRestartOnIdle, setAutoRestartOnIdle] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -54,6 +66,8 @@ export function ChromeForm({ profiles, onCreated }: ChromeFormProps) {
         profileId: profileId || availableProfiles[0]?.id || "",
         profileName,
         autoStart,
+        autoRestartOnIdle,
+        proxyId: proxyId || null,
       });
       await apiClient.createChrome(payload);
       setName("");
@@ -143,17 +157,47 @@ export function ChromeForm({ profiles, onCreated }: ChromeFormProps) {
             </select>
           </div>
         )}
+
+        <div>
+          <label htmlFor="chrome-proxy" className="field-label">
+            Outbound Proxy (default Direct)
+          </label>
+          <select
+            id="chrome-proxy"
+            className="select"
+            value={proxyId}
+            onChange={(e) => setProxyId(e.target.value)}
+          >
+            <option value="">Direct (No Proxy)</option>
+            {proxies.map((px) => (
+              <option key={px.id} value={px.id}>
+                {px.name} ({px.urlMasked})
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       <div className="row-between" style={{ marginTop: 16 }}>
-        <label className="checkbox-row">
-          <input
-            type="checkbox"
-            checked={autoStart}
-            onChange={(e) => setAutoStart(e.target.checked)}
-          />
-          Start Chrome container immediately
-        </label>
+        <div className="row" style={{ gap: 16, flexWrap: "wrap" }}>
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              checked={autoStart}
+              onChange={(e) => setAutoStart(e.target.checked)}
+            />
+            Start Chrome container immediately
+          </label>
+
+          <label className="checkbox-row" title="Restarts only this Chrome after a task finishes and no other tasks remain in its queue (frees memory)">
+            <input
+              type="checkbox"
+              checked={autoRestartOnIdle}
+              onChange={(e) => setAutoRestartOnIdle(e.target.checked)}
+            />
+            Auto-restart when idle (free memory)
+          </label>
+        </div>
 
         <button
           type="submit"

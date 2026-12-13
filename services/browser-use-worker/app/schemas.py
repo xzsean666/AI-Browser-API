@@ -99,6 +99,7 @@ class EngineExecuteRequest(BaseModel):
     cdpWsUrl: str = Field(min_length=1)
     targetId: str | None = None
     tabStrategy: TabStrategy = TabStrategy.ACTIVE
+    closeTabOnComplete: bool | None = None
     instruction: str | None = None
     actions: list[dict[str, Any]] | None = None
     extractionSchema: dict[str, Any] | None = None

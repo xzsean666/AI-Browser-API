@@ -298,3 +298,120 @@ def test_http_execute_and_cancel_wiring(monkeypatch):
     finally:
         app.dependency_overrides.clear()
         get_settings.cache_clear()
+
+
+async def test_agent_runner_option_a_closes_new_tabs_and_protects_last_tab(monkeypatch):
+    import app.agent_runner as ar_mod
+
+    closed_targets: list[str] = []
+    created_blank_calls: list[str] = []
+    pages_state: list[dict[str, Any]] = [
+        {"id": "TAB_BLANK", "type": "page", "url": "about:blank", "title": "about:blank"}
+    ]
+
+    class _MockResp:
+        def __init__(self, status_code: int, payload: Any = None) -> None:
+            self.status_code = status_code
+            self._payload = payload
+
+        @property
+        def is_success(self) -> bool:
+            return 200 <= self.status_code < 300
+
+        def raise_for_status(self) -> None:
+            if not self.is_success:
+                raise RuntimeError(f"HTTP {self.status_code}")
+
+        def json(self) -> Any:
+            return self._payload
+
+    def fake_get(url: str, timeout: float = 2.5) -> _MockResp:
+        if url.endswith("/json/list"):
+            return _MockResp(200, list(pages_state))
+        if "/json/close/" in url:
+            tid = url.rsplit("/", 1)[-1]
+            closed_targets.append(tid)
+            pages_state[:] = [p for p in pages_state if p["id"] != tid]
+            return _MockResp(200, "Target is closing")
+        return _MockResp(404)
+
+    def fake_put(url: str, timeout: float = 2.5) -> _MockResp:
+        created_blank_calls.append(url)
+        pages_state.append(
+            {"id": "TAB_FRESH_BLANK", "type": "page", "url": "about:blank", "title": ""}
+        )
+        return _MockResp(200, pages_state[-1])
+
+    monkeypatch.setattr(ar_mod.httpx, "get", fake_get)
+    monkeypatch.setattr(ar_mod.httpx, "put", fake_put)
+
+    class _TabOpeningAgent:
+        def __init__(self, *, text: str = "BTC is 7.6M JPY", open_tab: bool = True) -> None:
+            self._text = text
+            self._open_tab = open_tab
+
+        async def run(self, **kwargs: Any) -> _FakeHistory:
+            if self._open_tab:
+                pages_state.append(
+                    {
+                        "id": "TAB_GOOGLE",
+                        "type": "page",
+                        "url": "https://www.google.com/search?q=bitcoin+price",
+                        "title": "bitcoin price",
+                    }
+                )
+            return _FakeHistory(status="completed", text=self._text, success=True)
+
+        async def close(self) -> None:
+            return None
+
+    # 1. Option A default (closeTabOnComplete=None): closes newly opened TAB_GOOGLE, keeps TAB_BLANK
+    runner1 = AgentRunner(
+        browser_factory=lambda cdp_url: _FakeBrowser(cdp_url, {"alive": True}),
+        agent_factory=lambda **kw: _TabOpeningAgent(),
+        llm_factory=lambda m: object(),
+    )
+    resp1 = await runner1.execute(_sample_request(), is_cancelled=lambda _: False)
+    assert resp1.executionStatus == EngineExecutionStatus.COMPLETED
+    assert closed_targets == ["TAB_GOOGLE"]
+    assert [p["id"] for p in pages_state] == ["TAB_BLANK"]
+
+    # 2. NEEDS_HUMAN preserves newly opened tab for human intervention
+    closed_targets.clear()
+    runner2 = AgentRunner(
+        browser_factory=lambda cdp_url: _FakeBrowser(cdp_url, {"alive": True}),
+        agent_factory=lambda **kw: _TabOpeningAgent(text="[NEEDS_HUMAN:login_required] Sign in"),
+        llm_factory=lambda m: object(),
+    )
+    resp2 = await runner2.execute(_sample_request(), is_cancelled=lambda _: False)
+    assert resp2.executionStatus == EngineExecutionStatus.NEEDS_HUMAN
+    assert closed_targets == []
+    assert [p["id"] for p in pages_state] == ["TAB_BLANK", "TAB_GOOGLE"]
+
+    # 3. closeTabOnComplete=False keeps newly opened tab
+    pages_state[:] = [{"id": "TAB_BLANK", "type": "page", "url": "about:blank", "title": ""}]
+    resp3 = await runner1.execute(
+        _sample_request(closeTabOnComplete=False),
+        is_cancelled=lambda _: False,
+    )
+    assert resp3.executionStatus == EngineExecutionStatus.COMPLETED
+    assert closed_targets == []
+    assert [p["id"] for p in pages_state] == ["TAB_BLANK", "TAB_GOOGLE"]
+
+    # 4. closeTabOnComplete=True on single non-blank tab opens fresh about:blank before closing it
+    pages_state[:] = [
+        {"id": "TAB_ONLY", "type": "page", "url": "https://example.com", "title": "Ex"}
+    ]
+    runner4 = AgentRunner(
+        browser_factory=lambda cdp_url: _FakeBrowser(cdp_url, {"alive": True}),
+        agent_factory=lambda **kw: _TabOpeningAgent(open_tab=False),
+        llm_factory=lambda m: object(),
+    )
+    resp4 = await runner4.execute(
+        _sample_request(closeTabOnComplete=True),
+        is_cancelled=lambda _: False,
+    )
+    assert resp4.executionStatus == EngineExecutionStatus.COMPLETED
+    assert len(created_blank_calls) == 1
+    assert closed_targets == ["TAB_ONLY"]
+    assert [p["id"] for p in pages_state] == ["TAB_FRESH_BLANK"]

@@ -42,12 +42,14 @@ describe("Task & Model UI Helpers", () => {
       priority: 5,
       idempotencyKey: "",
       strictVerification: true,
+      closeTabOnComplete: false,
       sensitiveActionsText: "pay, submit",
       verificationMode: "hybrid",
     });
     expect(act.mode).toBe("actions");
     expect(act.actions).toHaveLength(1);
     expect(act.strictVerification).toBe(true);
+    expect(act.closeTabOnComplete).toBe(false);
     expect(act.sensitiveActions).toEqual(["pay", "submit"]);
     expect(act.verificationMode).toBe("hybrid");
   });

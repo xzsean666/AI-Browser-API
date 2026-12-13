@@ -30,6 +30,7 @@ export const NAV_ITEMS = [
   { href: "/schedules", label: "Schedules" },
   { href: "/templates", label: "Templates" },
   { href: "/models", label: "AI List / Keys" },
+  { href: "/proxies", label: "Proxies" },
   { href: "/engines", label: "Engines" },
 ] as const;
 
@@ -239,6 +240,7 @@ export interface TaskPayloadDraft {
   chromeId: string;
   tabId?: string;
   tabStrategy?: "active" | "new" | "target";
+  closeTabOnComplete?: boolean;
   mode: EngineMode;
   instruction: string;
   actionsJson: string;
@@ -269,6 +271,9 @@ export function buildCreateTaskPayload(input: TaskPayloadDraft): CreateTaskInput
     chromeId: input.chromeId,
     ...(strategy === "target" && cleanTabId ? { tabId: cleanTabId } : {}),
     tabStrategy: strategy,
+    ...(input.closeTabOnComplete !== undefined
+      ? { closeTabOnComplete: input.closeTabOnComplete }
+      : {}),
     mode: input.mode,
     ...(input.modelId ? { model: input.modelId } : {}),
     ...(input.modelName?.trim() ? { modelName: input.modelName.trim() } : {}),

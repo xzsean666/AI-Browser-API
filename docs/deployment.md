@@ -40,8 +40,9 @@
 | `CHROME_PIDS_LIMIT` | `512` | `browser-manager` | 单个 Chrome 容器最大进程数限制 |
 | `MAX_RUNNING_CHROMES` | `20` | `browser-manager` | 同时运行中的受管 Chrome 容器最大数量上限 |
 | `CHROME_BROWSERS_NETWORK` | `ai-browser-browsers` | `browser-manager` | 新建 Chrome 容器接入的隔离网络名称 |
-| `CHROME_PROXY` | `""`（空，不启用代理） | `browser-manager` | 可选受管浏览器出网代理（如 `http://host.docker.internal:1080`）；仅非空时自动注入 `ExtraHosts: ["host.docker.internal:host-gateway"]` 与 Chromium 代理策略 |
-| `CHROME_PROXY_BYPASS` | `localhost,127.0.0.1,::1` | `browser-manager` | 浏览器代理绕过列表（`CHROME_PROXY` 非空时生效） |
+| `BUILD_HTTP_PROXY` / `BUILD_HTTPS_PROXY` | `""`（空） | `docker compose build` | 可选镜像构建期代理（仅用于 `apt`/`pip`/`pnpm` 安装依赖，不影响运行时 Chrome 实例） |
+| `CHROME_PROXY` | `""`（空，不启用代理） | `browser-manager` | 仅作未指定时的历史兜底代理；单 Chrome 代理路由已由 Web 控制台 `/proxies` 与 API `proxyId` 统一管理（新建 Chrome 默认直连） |
+| `CHROME_PROXY_BYPASS` | `localhost,127.0.0.1,::1` | `browser-manager` | 兜底代理绕过列表（`CHROME_PROXY` 非空时生效） |
 | `ENGINES_CONFIG_PATH` | `./config/engines.yml` | `api` | 静态引擎注册种子文件路径（Compose 容器默认挂载至 `/app/config/engines.yml`） |
 | `TASK_WORKER_CONCURRENCY` | `4` | `api` | 异步任务消费者并发度（1–64） |
 | `ARTIFACT_TTL_MS` | `604800000` | `api` | 截图/快照产物 TTL（毫秒，默认 7 天） |
@@ -77,7 +78,8 @@ openssl rand -hex 32   # 填入 APP_ENCRYPTION_KEY
 
 ```bash
 docker compose build
-docker build -t ai-browser/chrome-base:dev ./browser/chrome-base
+# 若宿主机构建拉取依赖需走代理（例如 http://192.168.x.x:1080），可在 .env 设置 BUILD_HTTP_PROXY / BUILD_HTTPS_PROXY：
+docker build --build-arg HTTP_PROXY="${BUILD_HTTP_PROXY:-}" --build-arg HTTPS_PROXY="${BUILD_HTTPS_PROXY:-}" -t ai-browser/chrome-base:dev ./browser/chrome-base
 ```
 
 ### 3.2 方式 A：轻量单机部署（SQLite 持久化）

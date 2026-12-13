@@ -9,6 +9,8 @@ export default tseslint.config(
       "**/node_modules/**",
       "**/.venv/**",
       "**/coverage/**",
+      "data/**",
+      "tmp/**",
     ],
   },
   ...tseslint.configs.recommended,

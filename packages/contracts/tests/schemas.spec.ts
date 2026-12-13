@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   ChromeDownloadFileSchema,
+  ChromeDtoSchema,
   CreateChromeSchema,
   CreateModelSchema,
   CreatePromptTemplateSchema,
+  CreateProxySchema,
   CreateScheduledTaskSchema,
   CreateTaskSchema,
   EngineExecuteRequestSchema,
@@ -11,10 +13,15 @@ import {
   EngineProgressResponseSchema,
   ErrorCodeSchema,
   ErrorCodeValues,
+  ProxyDtoSchema,
   SafeIdentifierSchema,
   TaskAcceptedResponseSchema,
   UnifiedTaskResultSchema,
+  UpdateChromeSchema,
+  UpdateProxySchema,
+  buildLocalProxyUrl,
   extractTemplateVariables,
+  maskProxyUrl,
   parseSafeDownloadFilename,
   renderPromptTemplate,
 } from "../src/index";
@@ -271,5 +278,68 @@ describe("Canonical Error Codes and Async Contracts", () => {
       updatedAt: "2026-12-12T10:00:00.000Z",
     });
     expect(prog.step).toBe(2);
+
+    const chr = CreateChromeSchema.parse({
+      name: "Idle Restart Chrome",
+      profileMode: "new",
+      autoRestartOnIdle: true,
+    });
+    expect(chr.autoRestartOnIdle).toBe(true);
+    expect(CreateChromeSchema.parse({ name: "Default Chrome" }).autoRestartOnIdle).toBe(false);
+    expect(UpdateChromeSchema.parse({ autoRestartOnIdle: true }).autoRestartOnIdle).toBe(true);
+    expect(() => UpdateChromeSchema.parse({})).toThrow();
+    expect(
+      ChromeDtoSchema.parse({
+        id: "chr_1",
+        name: "Chrome 1",
+        profileId: "prof_1",
+        containerName: "ai-browser-chrome-chr_1",
+        status: "running",
+        controlMode: "idle",
+        createdAt: "2026-12-12T10:00:00.000Z",
+        updatedAt: "2026-12-12T10:00:00.000Z",
+      }).autoRestartOnIdle,
+    ).toBe(false);
+
+    const closeTask = CreateTaskSchema.parse({
+      chromeId: "chr_1",
+      mode: "natural",
+      instruction: "Get BTC price",
+      closeTabOnComplete: true,
+    });
+    expect(closeTask.closeTabOnComplete).toBe(true);
+
+    // Outbound Proxy schemas & helpers
+    const localProxy = CreateProxySchema.parse({ port: 1080 });
+    expect(localProxy.mode).toBe("local_port");
+    expect(localProxy.protocol).toBe("http");
+    expect(localProxy.host).toBe("host.docker.internal");
+    expect(buildLocalProxyUrl(localProxy.protocol, localProxy.port!)).toBe(
+      "http://host.docker.internal:1080",
+    );
+    expect(maskProxyUrl("http://alice:supersecret@10.0.0.1:8080")).toBe(
+      "http://al**:****@10.0.0.1:8080",
+    );
+    expect(() => CreateProxySchema.parse({ mode: "local_port" })).toThrow();
+    expect(() =>
+      CreateProxySchema.parse({ mode: "custom_url", url: "ftp://1.2.3.4:21" }),
+    ).toThrow();
+    expect(UpdateProxySchema.parse({ port: 1081 }).port).toBe(1081);
+    expect(
+      ProxyDtoSchema.parse({
+        id: "prx_1",
+        name: "Local HTTP :1080",
+        mode: "local_port",
+        protocol: "http",
+        host: "host.docker.internal",
+        port: 1080,
+        urlMasked: "http://host.docker.internal:1080",
+        bypass: "localhost,127.0.0.1,::1",
+        createdAt: "2026-12-12T10:00:00.000Z",
+        updatedAt: "2026-12-12T10:00:00.000Z",
+      }).port,
+    ).toBe(1080);
+    expect(CreateChromeSchema.parse({ name: "Direct Chrome" }).proxyId).toBeNull();
+    expect(UpdateChromeSchema.parse({ proxyId: null }).proxyId).toBeNull();
   });
 });

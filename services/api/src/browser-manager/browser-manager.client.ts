@@ -3,6 +3,7 @@ import type {
   ChromeDownloadFile,
   ChromeWindowAction,
   ChromeWindowResponse,
+  ProxyTestResult,
   TabDto,
 } from "@ai-browser/contracts";
 import type { ApiConfig } from "../app.module";
@@ -139,6 +140,8 @@ export class BrowserManagerClient {
     profileId: string;
     browserType?: string;
     autoStart?: boolean;
+    proxyUrl?: string | null;
+    proxyBypass?: string | null;
   }): Promise<BrowserManagerChromeState> {
     return this.request<BrowserManagerChromeState>(
       "/internal/chromes",
@@ -147,6 +150,45 @@ export class BrowserManagerClient {
         body: JSON.stringify(input),
       },
       45_000,
+    );
+  }
+
+  async recreateChrome(input: {
+    chromeId: string;
+    profileId?: string;
+    browserType?: string;
+    autoStart?: boolean;
+    proxyUrl?: string | null;
+    proxyBypass?: string | null;
+  }): Promise<BrowserManagerChromeState> {
+    return this.request<BrowserManagerChromeState>(
+      `/internal/chromes/${encodeURIComponent(input.chromeId)}/recreate`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          ...(input.profileId ? { profileId: input.profileId } : {}),
+          ...(input.browserType ? { browserType: input.browserType } : {}),
+          ...(input.autoStart !== undefined ? { autoStart: input.autoStart } : {}),
+          ...(input.proxyUrl !== undefined ? { proxyUrl: input.proxyUrl } : {}),
+          ...(input.proxyBypass !== undefined ? { proxyBypass: input.proxyBypass } : {}),
+        }),
+      },
+      45_000,
+    );
+  }
+
+  async testProxyConnectivity(
+    host: string,
+    port: number,
+    timeoutMs = 3_000,
+  ): Promise<ProxyTestResult> {
+    return this.request<ProxyTestResult>(
+      "/internal/proxies/test",
+      {
+        method: "POST",
+        body: JSON.stringify({ host, port, timeoutMs }),
+      },
+      10_000,
     );
   }
 

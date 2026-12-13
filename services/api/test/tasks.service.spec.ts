@@ -219,10 +219,16 @@ describe("TasksService (Full Async, Idempotency & Cancel)", () => {
         mode: "natural",
         instruction: "Run via profileId and AI alias",
         model: "task-custom",
+        closeTabOnComplete: true,
       });
       const byProfileRec = await kvdb.tasks.get(byProfile.taskId);
       expect(byProfileRec?.chromeId).toBe("chr_1");
       expect(byProfileRec?.modelId).toBe(taskKey.id);
+      expect(byProfileRec?.closeTabOnComplete).toBe(true);
+
+      const retriedClose = await tasks.retryTask(byProfile.taskId);
+      const retriedCloseRec = await kvdb.tasks.get(retriedClose.taskId);
+      expect(retriedCloseRec?.closeTabOnComplete).toBe(true);
     } finally {
       await kvdb.onModuleDestroy();
     }

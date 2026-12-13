@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Optional } from "@nestjs/common";
 import {
   ChromeDtoSchema,
   parseSafeDownloadFilename,
@@ -11,12 +11,14 @@ import {
   type CreateChromeInput,
   type CreateTabInput,
   type TabDto,
+  type UpdateChromeInput,
 } from "@ai-browser/contracts";
 import { BrowserManagerClient } from "../browser-manager/browser-manager.client";
 import { AppHttpException } from "../common/http-exception.filter";
 import { KvdbService } from "../kvdb/kvdb.service";
 import type { ChromeRecordKeys, ChromeRecordValue } from "../kvdb/schemas";
 import { ProfilesService } from "../profiles/profiles.service";
+import { ProxiesService, type ResolvedProxyConfig } from "../proxies/proxies.service";
 
 @Injectable()
 export class ChromesService {
@@ -24,9 +26,10 @@ export class ChromesService {
     @Inject(KvdbService) private readonly kvdb: KvdbService,
     @Inject(BrowserManagerClient) private readonly browserManager: BrowserManagerClient,
     @Inject(ProfilesService) private readonly profilesService: ProfilesService,
+    @Optional() @Inject(ProxiesService) private readonly proxiesService?: ProxiesService,
   ) {}
 
-  toDto(rec: ChromeRecordValue): ChromeDto {
+  toDto(rec: ChromeRecordValue, proxyLabel: string | null = null): ChromeDto {
     return ChromeDtoSchema.parse({
       id: rec.id,
       name: rec.name,
@@ -36,6 +39,9 @@ export class ChromesService {
       containerName: rec.containerName,
       status: rec.status,
       controlMode: rec.controlMode,
+      autoRestartOnIdle: Boolean(rec.autoRestartOnIdle),
+      proxyId: rec.proxyId ?? null,
+      proxyLabel,
       cdpHost: rec.cdpHost,
       cdpPort: rec.cdpPort,
       vncPort: rec.vncPort,
@@ -44,12 +50,28 @@ export class ChromesService {
     });
   }
 
+  private async resolveProxyLabel(proxyId: string | null | undefined): Promise<string | null> {
+    if (!proxyId) return null;
+    const rec = await this.kvdb.proxies.get(proxyId).catch(() => undefined);
+    return rec?.name ?? null;
+  }
+
+  private async resolveProxyConfig(proxyId?: string | null): Promise<ResolvedProxyConfig | null> {
+    if (!proxyId) return null;
+    if (!this.proxiesService) {
+      throw new AppHttpException(500, "UNKNOWN_ERROR", "ProxiesService is unavailable");
+    }
+    return this.proxiesService.resolveProxyConfig(proxyId);
+  }
+
   async createChrome(input: CreateChromeInput): Promise<ChromeDto> {
     const id = input.id ?? `chr_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
     const existing = await this.kvdb.chromes.get(id);
     if (existing) {
       throw new AppHttpException(409, "VALIDATION_ERROR", `Chrome '${id}' already exists`);
     }
+
+    const resolvedProxy = input.proxyId ? await this.resolveProxyConfig(input.proxyId) : null;
 
     let profileId: string;
     let browserType = input.browserType ?? "chrome";
@@ -100,6 +122,8 @@ export class ChromesService {
       containerName,
       status: "created",
       controlMode: "idle",
+      autoRestartOnIdle: Boolean(input.autoRestartOnIdle),
+      proxyId: resolvedProxy?.id ?? null,
       cdpHost: containerName,
       cdpPort: 9222,
       vncPort: 6080,
@@ -125,6 +149,8 @@ export class ChromesService {
         profileId,
         browserType,
         autoStart: input.autoStart ?? true,
+        proxyUrl: resolvedProxy ? resolvedProxy.url : null,
+        proxyBypass: resolvedProxy ? resolvedProxy.bypass : null,
       });
 
       const updated: ChromeRecordValue = {
@@ -140,7 +166,7 @@ export class ChromesService {
       await this.kvdb.chromes.set(id, updated, {
         keys: { ...keys, status: updated.status },
       });
-      return this.toDto(updated);
+      return this.toDto(updated, resolvedProxy?.name ?? null);
     } catch (err) {
       await this.kvdb.chromes.delete(id).catch(() => {});
       await this.profilesService.unbindChrome(profileId).catch(() => {});
@@ -152,10 +178,16 @@ export class ChromesService {
   }
 
   async listChromes(): Promise<ChromeDto[]> {
-    const records = await this.kvdb.chromes.findRecords({
-      sort: [{ path: "createdAtMs", direction: "asc" }],
-    });
-    return records.map((r) => this.toDto(r.value));
+    const [records, proxyRecords] = await Promise.all([
+      this.kvdb.chromes.findRecords({
+        sort: [{ path: "createdAtMs", direction: "asc" }],
+      }),
+      this.kvdb.proxies.findRecords().catch(() => []),
+    ]);
+    const proxyNames = new Map(proxyRecords.map((p) => [p.value.id, p.value.name]));
+    return records.map((r) =>
+      this.toDto(r.value, r.value.proxyId ? (proxyNames.get(r.value.proxyId) ?? null) : null),
+    );
   }
 
   async getChrome(id: string): Promise<ChromeDto> {
@@ -163,7 +195,8 @@ export class ChromesService {
     if (!rec) {
       throw new AppHttpException(404, "CHROME_UNAVAILABLE", `Chrome '${id}' not found`);
     }
-    return this.toDto(rec);
+    const label = await this.resolveProxyLabel(rec.proxyId);
+    return this.toDto(rec, label);
   }
 
   async getChromeRecord(id: string): Promise<ChromeRecordValue> {
@@ -226,7 +259,7 @@ export class ChromesService {
       updatedAt: new Date().toISOString(),
     };
     await this.saveChromeRecord(updated, Number(rec.columns.createdAtMs ?? Date.now()));
-    return this.toDto(updated);
+    return this.toDto(updated, await this.resolveProxyLabel(updated.proxyId));
   }
 
   async stopChrome(id: string): Promise<ChromeDto> {
@@ -244,7 +277,7 @@ export class ChromesService {
       updatedAt: new Date().toISOString(),
     };
     await this.saveChromeRecord(updated, Number(rec.columns.createdAtMs ?? Date.now()));
-    return this.toDto(updated);
+    return this.toDto(updated, await this.resolveProxyLabel(updated.proxyId));
   }
 
   async restartChrome(id: string): Promise<ChromeDto> {
@@ -262,7 +295,73 @@ export class ChromesService {
       updatedAt: new Date().toISOString(),
     };
     await this.saveChromeRecord(updated, Number(rec.columns.createdAtMs ?? Date.now()));
-    return this.toDto(updated);
+    return this.toDto(updated, await this.resolveProxyLabel(updated.proxyId));
+  }
+
+  async updateChrome(id: string, input: UpdateChromeInput, actor = "admin"): Promise<ChromeDto> {
+    const rec = await this.kvdb.chromes.getRecord(id);
+    if (!rec) {
+      throw new AppHttpException(404, "CHROME_UNAVAILABLE", `Chrome '${id}' not found`);
+    }
+
+    const currentProxyId = rec.value.proxyId ?? null;
+    const proxyChanged = input.proxyId !== undefined && input.proxyId !== currentProxyId;
+
+    let recreatedState:
+      | Awaited<ReturnType<BrowserManagerClient["recreateChrome"]>>
+      | null = null;
+    let nextProxyId = currentProxyId;
+    let nextProxyLabel: string | null = await this.resolveProxyLabel(currentProxyId);
+
+    if (proxyChanged) {
+      if (rec.value.controlMode === "ai_busy") {
+        throw new AppHttpException(
+          409,
+          "VALIDATION_ERROR",
+          `Cannot switch proxy while Chrome '${id}' is executing an AI task`,
+        );
+      }
+      const nextProxy = input.proxyId ? await this.resolveProxyConfig(input.proxyId) : null;
+      recreatedState = await this.browserManager.recreateChrome({
+        chromeId: id,
+        profileId: rec.value.profileId,
+        browserType: rec.value.browserType ?? "chrome",
+        autoStart: rec.value.status === "running",
+        proxyUrl: nextProxy ? nextProxy.url : null,
+        proxyBypass: nextProxy ? nextProxy.bypass : null,
+      });
+      nextProxyId = nextProxy?.id ?? null;
+      nextProxyLabel = nextProxy?.name ?? null;
+    }
+
+    const updated: ChromeRecordValue = {
+      ...rec.value,
+      ...(input.name !== undefined ? { name: input.name } : {}),
+      ...(input.autoRestartOnIdle !== undefined
+        ? { autoRestartOnIdle: input.autoRestartOnIdle }
+        : {}),
+      proxyId: nextProxyId,
+      ...(recreatedState
+        ? {
+            containerId: recreatedState.containerId,
+            containerName: recreatedState.containerName,
+            status: recreatedState.status,
+            cdpHost: recreatedState.cdpHost,
+            cdpPort: recreatedState.cdpPort,
+            vncPort: recreatedState.vncPort,
+          }
+        : {}),
+      updatedAt: new Date().toISOString(),
+    };
+    await this.saveChromeRecord(updated, Number(rec.columns.createdAtMs ?? Date.now()));
+    await this.kvdb.recordAuditLog(actor, "chrome.update", id, {
+      ...(input.name !== undefined ? { name: input.name } : {}),
+      ...(input.autoRestartOnIdle !== undefined
+        ? { autoRestartOnIdle: input.autoRestartOnIdle }
+        : {}),
+      ...(proxyChanged ? { proxyId: nextProxyId } : {}),
+    });
+    return this.toDto(updated, nextProxyLabel);
   }
 
   async deleteChrome(id: string, deleteProfile = false): Promise<{ deleted: true; id: string; profilePreserved: boolean }> {
@@ -376,7 +475,7 @@ export class ChromesService {
       updatedAt: new Date().toISOString(),
     };
     await this.saveChromeRecord(updated, Number(rec.columns.createdAtMs ?? Date.now()));
-    return this.toDto(updated);
+    return this.toDto(updated, await this.resolveProxyLabel(updated.proxyId));
   }
 
   async takeoverChrome(id: string, actor = "admin"): Promise<ChromeDto> {

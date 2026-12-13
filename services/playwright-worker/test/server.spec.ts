@@ -130,4 +130,110 @@ describe("Playwright Worker Server & CDP Detach Safety", () => {
     expect(progRes.statusCode).toBe(200);
     expect(progRes.json().running).toBe(false);
   });
+
+  it("auto-closes newly created tabs on completion (Option A), respects closeTabOnComplete, and preserves needs_human", async () => {
+    const newPageClose = vi.fn().mockResolvedValue(undefined);
+    const existingPageClose = vi.fn().mockResolvedValue(undefined);
+    const existingPageGoto = vi.fn().mockResolvedValue({ status: () => 200 });
+
+    const makePage = (targetId: string, closeSpy: ReturnType<typeof vi.fn>, gotoSpy: ReturnType<typeof vi.fn>, pagesRef: unknown[]) => ({
+      url: () => "https://example.com",
+      title: vi.fn().mockResolvedValue("Example"),
+      goto: gotoSpy,
+      evaluate: vi.fn().mockResolvedValue("ok"),
+      screenshot: vi.fn().mockResolvedValue(Buffer.from("png")),
+      bringToFront: vi.fn().mockResolvedValue(undefined),
+      close: closeSpy,
+      context: () => ({
+        pages: () => pagesRef,
+        newCDPSession: vi.fn().mockResolvedValue({
+          send: vi.fn().mockResolvedValue({ targetInfo: { targetId } }),
+          detach: vi.fn().mockResolvedValue(undefined),
+        }),
+      }),
+    });
+
+    const pages: unknown[] = [];
+    const existingPage = makePage("T_EXIST", existingPageClose, existingPageGoto, pages);
+    const createdPage = makePage("T_NEW", newPageClose, vi.fn().mockResolvedValue({ status: () => 200 }), pages);
+    pages.push(existingPage);
+
+    const fakeBrowser = {
+      contexts: () => [
+        {
+          pages: () => pages,
+          newPage: vi.fn().mockImplementation(async () => {
+            pages.push(createdPage);
+            return createdPage;
+          }),
+        },
+      ],
+      close: vi.fn().mockResolvedValue(undefined),
+    } as unknown as Browser;
+
+    const runner = new CdpTaskRunner({
+      connectOverCDP: vi.fn().mockResolvedValue(fakeBrowser),
+    });
+
+    // 1. tabStrategy='new' closes createdPage automatically after completion
+    const newRes = await runner.run({
+      taskId: "tsk_pw_new_close",
+      mode: "actions",
+      cdpWsUrl: "ws://chrome-1:9222/devtools/browser/abc",
+      tabStrategy: "new",
+      actions: [{ type: "goto", url: "https://example.com" }],
+      limits: { timeoutMs: 30000, maxSteps: 10 },
+    });
+    expect(newRes.executionStatus).toBe("completed");
+    expect(newPageClose).toHaveBeenCalledTimes(1);
+    expect(existingPageClose).not.toHaveBeenCalled();
+
+    // 2. closeTabOnComplete=false keeps newly created tab open
+    pages.splice(0, pages.length, existingPage);
+    const keepRes = await runner.run({
+      taskId: "tsk_pw_new_keep",
+      mode: "actions",
+      cdpWsUrl: "ws://chrome-1:9222/devtools/browser/abc",
+      tabStrategy: "new",
+      closeTabOnComplete: false,
+      actions: [{ type: "goto", url: "https://example.com" }],
+      limits: { timeoutMs: 30000, maxSteps: 10 },
+    });
+    expect(keepRes.executionStatus).toBe("completed");
+    expect(newPageClose).toHaveBeenCalledTimes(1);
+
+    // 3. needs_human preserves newly created tab for human takeover
+    pages.splice(0, pages.length, existingPage);
+    const humanRes = await runner.run({
+      taskId: "tsk_pw_new_human",
+      mode: "actions",
+      cdpWsUrl: "ws://chrome-1:9222/devtools/browser/abc",
+      tabStrategy: "new",
+      actions: [
+        { type: "goto", url: "https://example.com" },
+        { type: "click", selector: "#pay", sensitive: true },
+      ],
+      limits: { timeoutMs: 30000, maxSteps: 10 },
+    });
+    expect(humanRes.executionStatus).toBe("needs_human");
+    expect(newPageClose).toHaveBeenCalledTimes(1);
+
+    // 4. closeTabOnComplete=true with single active tab navigates to about:blank instead of closing last tab
+    pages.splice(0, pages.length, existingPage);
+    const resetRes = await runner.run({
+      taskId: "tsk_pw_single_reset",
+      mode: "actions",
+      cdpWsUrl: "ws://chrome-1:9222/devtools/browser/abc",
+      tabStrategy: "active",
+      closeTabOnComplete: true,
+      actions: [{ type: "goto", url: "https://example.com" }],
+      limits: { timeoutMs: 30000, maxSteps: 10 },
+    });
+    expect(resetRes.executionStatus).toBe("completed");
+    expect(existingPageClose).not.toHaveBeenCalled();
+    expect(existingPageGoto).toHaveBeenCalledWith("about:blank", {
+      waitUntil: "domcontentloaded",
+      timeout: 5000,
+    });
+  });
 });

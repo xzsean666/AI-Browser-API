@@ -227,6 +227,8 @@ export const CreateChromeSchema = z
     profileId: SafeIdentifierSchema.optional(),
     profileName: z.string().trim().min(1).max(120).optional(),
     autoStart: z.boolean().optional().default(true),
+    autoRestartOnIdle: z.boolean().optional().default(false),
+    proxyId: SafeIdentifierSchema.nullable().optional().default(null),
   })
   .superRefine((val, ctx) => {
     if (val.profileMode === "existing" && !val.profileId) {
@@ -239,6 +241,26 @@ export const CreateChromeSchema = z
   });
 export type CreateChromeInput = z.input<typeof CreateChromeSchema>;
 
+export const UpdateChromeSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120).optional(),
+    autoRestartOnIdle: z.boolean().optional(),
+    proxyId: SafeIdentifierSchema.nullable().optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (
+      val.name === undefined &&
+      val.autoRestartOnIdle === undefined &&
+      val.proxyId === undefined
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "At least one field (name, autoRestartOnIdle, or proxyId) must be provided",
+      });
+    }
+  });
+export type UpdateChromeInput = z.input<typeof UpdateChromeSchema>;
+
 export const ChromeDtoSchema = z.object({
   id: SafeIdentifierSchema,
   name: z.string(),
@@ -248,6 +270,9 @@ export const ChromeDtoSchema = z.object({
   containerName: z.string(),
   status: ChromeStatusSchema,
   controlMode: ChromeControlModeSchema,
+  autoRestartOnIdle: z.boolean().optional().default(false),
+  proxyId: z.string().nullable().optional().default(null),
+  proxyLabel: z.string().nullable().optional().default(null),
   cdpHost: z.string().nullable().optional(),
   cdpPort: z.number().int().nullable().optional(),
   vncPort: z.number().int().nullable().optional(),
@@ -412,6 +437,7 @@ export const CreateTaskSchema = z
     profileId: SafeIdentifierSchema.optional(),
     tabId: z.string().min(1).optional(),
     tabStrategy: TabStrategySchema.optional().default("active"),
+    closeTabOnComplete: z.boolean().optional(),
     mode: EngineModeSchema,
     instruction: z.string().optional(),
     actions: z.array(ActionDSLSchema).optional(),
@@ -602,6 +628,7 @@ export const EngineExecuteRequestSchema = z.object({
   cdpWsUrl: z.string().min(1),
   targetId: z.string().nullable().optional(),
   tabStrategy: TabStrategySchema.default("active"),
+  closeTabOnComplete: z.boolean().optional(),
   instruction: z.string().nullable().optional(),
   actions: z.array(ActionDSLSchema).nullable().optional(),
   extractionSchema: z.record(z.unknown()).nullable().optional(),
@@ -979,3 +1006,154 @@ export const ScheduledTaskDtoSchema = z.object({
   updatedAt: z.string(),
 });
 export type ScheduledTaskDto = z.infer<typeof ScheduledTaskDtoSchema>;
+
+// ============================================================================
+// Outbound Proxy DTOs & Helpers
+// ============================================================================
+
+export const ProxyModeValues = ["local_port", "custom_url"] as const;
+export const ProxyModeSchema = z.enum(ProxyModeValues);
+export type ProxyMode = z.infer<typeof ProxyModeSchema>;
+
+export const ProxyProtocolValues = ["http", "https", "socks5"] as const;
+export const ProxyProtocolSchema = z.enum(ProxyProtocolValues);
+export type ProxyProtocol = z.infer<typeof ProxyProtocolSchema>;
+
+export const DEFAULT_PROXY_HOST = "host.docker.internal";
+export const DEFAULT_PROXY_BYPASS = "localhost,127.0.0.1,::1";
+
+const PROXY_URL_RE = /^(http|https|socks5|socks4):\/\/(?:([^:@\s/]+)(?::([^@\s/]*))?@)?(\[[^\]]+\]|[^:/\s]+)(?::(\d{1,5}))?(\/.*)?$/i;
+
+export function parseProxyUrlParts(rawUrl: string): {
+  protocol: ProxyProtocol;
+  host: string;
+  port: number;
+  hasCredentials: boolean;
+} | null {
+  const match = PROXY_URL_RE.exec(rawUrl.trim());
+  if (!match) return null;
+  const protoRaw = (match[1] ?? "").toLowerCase();
+  const protocol: ProxyProtocol =
+    protoRaw === "https" ? "https" : protoRaw === "socks5" || protoRaw === "socks4" ? "socks5" : "http";
+  const host = match[4] ?? "";
+  if (!host) return null;
+  const port = match[5]
+    ? Number(match[5])
+    : protocol === "https"
+      ? 443
+      : protocol === "socks5"
+        ? 1080
+        : 80;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  return {
+    protocol,
+    host,
+    port,
+    hasCredentials: Boolean(match[2] || match[3]),
+  };
+}
+
+export function isSupportedProxyUrl(rawUrl: string): boolean {
+  return parseProxyUrlParts(rawUrl) !== null;
+}
+
+export function buildLocalProxyUrl(
+  protocol: ProxyProtocol,
+  port: number,
+  host = DEFAULT_PROXY_HOST,
+): string {
+  const cleanHost = host.trim() || DEFAULT_PROXY_HOST;
+  return `${protocol}://${cleanHost}:${port}`;
+}
+
+export function maskProxyUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim().replace(/\/+$/, "");
+  const match = PROXY_URL_RE.exec(trimmed);
+  if (!match) return rawUrl;
+  const [, proto, user, pass, host, port, pathSuffix] = match;
+  const maskedUser = user ? (user.length > 2 ? `${user.slice(0, 2)}**` : "**") : "";
+  const auth = user || pass ? `${maskedUser}${pass !== undefined ? ":****" : ""}@` : "";
+  const portPart = port ? `:${port}` : "";
+  return `${(proto ?? "http").toLowerCase()}://${auth}${host}${portPart}${pathSuffix ?? ""}`;
+}
+
+export const CreateProxySchema = z
+  .object({
+    id: SafeIdentifierSchema.optional(),
+    name: z.string().trim().min(1).max(120).optional(),
+    mode: ProxyModeSchema.optional().default("local_port"),
+    protocol: ProxyProtocolSchema.optional().default("http"),
+    host: z.string().trim().min(1).max(255).optional().default(DEFAULT_PROXY_HOST),
+    port: z.number().int().min(1).max(65535).optional(),
+    url: z.string().trim().max(500).optional(),
+    bypass: z.string().trim().max(1000).optional().default(DEFAULT_PROXY_BYPASS),
+    notes: z.string().max(500).optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.mode === "local_port") {
+      if (!val.port || !Number.isInteger(val.port) || val.port < 1 || val.port > 65535) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["port"],
+          message: "port (1-65535) is required when mode is 'local_port'",
+        });
+      }
+    } else if (!val.url || !isSupportedProxyUrl(val.url)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["url"],
+        message: "Valid proxy URL (http://, https://, or socks5://) is required for 'custom_url'",
+      });
+    }
+  });
+export type CreateProxyInput = z.input<typeof CreateProxySchema>;
+
+export const UpdateProxySchema = z
+  .object({
+    name: z.string().trim().min(1).max(120).optional(),
+    protocol: ProxyProtocolSchema.optional(),
+    host: z.string().trim().min(1).max(255).optional(),
+    port: z.number().int().min(1).max(65535).optional(),
+    url: z.string().trim().max(500).optional(),
+    bypass: z.string().trim().max(1000).optional(),
+    notes: z.string().max(500).nullable().optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.url !== undefined && val.url.length > 0 && !isSupportedProxyUrl(val.url)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["url"],
+        message: "Proxy URL must use http://, https://, or socks5://",
+      });
+    }
+  });
+export type UpdateProxyInput = z.input<typeof UpdateProxySchema>;
+
+export const ProxyDtoSchema = z.object({
+  id: SafeIdentifierSchema,
+  name: z.string(),
+  mode: ProxyModeSchema,
+  protocol: ProxyProtocolSchema,
+  host: z.string(),
+  port: z.number().int().min(1).max(65535),
+  urlMasked: z.string(),
+  bypass: z.string(),
+  notes: z.string().nullable().optional(),
+  lastTestStatus: z.enum(["ok", "error"]).nullable().optional(),
+  lastTestMessage: z.string().nullable().optional(),
+  lastTestedAt: z.string().nullable().optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type ProxyDto = z.infer<typeof ProxyDtoSchema>;
+
+export const ProxyTestResultSchema = z.object({
+  proxyId: z.string().optional(),
+  ok: z.boolean(),
+  host: z.string(),
+  port: z.number().int(),
+  latencyMs: z.number().nonnegative(),
+  message: z.string(),
+  testedAt: z.string(),
+});
+export type ProxyTestResult = z.infer<typeof ProxyTestResultSchema>;

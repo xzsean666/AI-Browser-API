@@ -1,6 +1,6 @@
 "use client";
 
-import type { ChromeDto, ModelDto, ProfileDto } from "@ai-browser/contracts";
+import type { ChromeDto, ModelDto, ProfileDto, ProxyDto } from "@ai-browser/contracts";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { ChromeForm } from "@/components/ChromeForm";
@@ -12,19 +12,22 @@ export default function ChromesPage() {
   const [chromes, setChromes] = useState<ChromeDto[]>([]);
   const [profiles, setProfiles] = useState<ProfileDto[]>([]);
   const [models, setModels] = useState<ModelDto[]>([]);
+  const [proxies, setProxies] = useState<ProxyDto[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [c, p, m] = await Promise.all([
+      const [c, p, m, px] = await Promise.all([
         apiClient.listChromes(),
         apiClient.listProfiles(),
         apiClient.listModels(),
+        apiClient.listProxies().catch(() => []),
       ]);
       setChromes(c);
       setProfiles(p);
       setModels(m);
+      setProxies(px);
       setError(null);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Failed to load Chromes");
@@ -67,7 +70,7 @@ export default function ChromesPage() {
         </button>
       </header>
 
-      <ChromeForm profiles={profiles} onCreated={load} />
+      <ChromeForm profiles={profiles} proxies={proxies} onCreated={load} />
 
       {error && <div className="card card-alert-err">{error}</div>}
 
@@ -88,13 +91,15 @@ export default function ChromesPage() {
                 <th>Profile &amp; AI Key</th>
                 <th>Container Status</th>
                 <th>Control Mode</th>
+                <th>Outbound Proxy</th>
+                <th>Idle Auto-Restart</th>
                 <th>Actions</th>
               </tr>
             </thead>
             <tbody>
               {chromes.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="muted">No Chrome instances created yet.</td>
+                  <td colSpan={8} className="muted">No Chrome instances created yet.</td>
                 </tr>
               ) : (
                 chromes.map((c) => {
@@ -131,6 +136,47 @@ export default function ChromesPage() {
                         <span className={`badge ${modeDesc.badgeClass}`}>
                           {c.controlMode}
                         </span>
+                      </td>
+                      <td>
+                        <select
+                          aria-label={`Outbound proxy for ${c.name}`}
+                          className="select"
+                          style={{ minWidth: 165, padding: "5px 8px", fontSize: 12.5 }}
+                          value={c.proxyId ?? ""}
+                          disabled={busyId === c.id || c.controlMode === "ai_busy"}
+                          title="Switching proxy gracefully flushes Profile and recreates only this Chrome container"
+                          onChange={(e) => {
+                            const nextProxyId = e.target.value ? e.target.value : null;
+                            void runAction(c.id, () =>
+                              apiClient.updateChrome(c.id, { proxyId: nextProxyId }),
+                            );
+                          }}
+                        >
+                          <option value="">Direct (No Proxy)</option>
+                          {proxies.map((px) => (
+                            <option key={px.id} value={px.id}>
+                              {px.name} (:{px.port})
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className={`badge ${c.autoRestartOnIdle ? "accent" : "neutral"}`}
+                          style={{ cursor: "pointer", border: "1px solid var(--border)" }}
+                          disabled={busyId === c.id}
+                          title="Restart only this Chrome after a task finishes when its queue is empty"
+                          onClick={() =>
+                            void runAction(c.id, () =>
+                              apiClient.updateChrome(c.id, {
+                                autoRestartOnIdle: !c.autoRestartOnIdle,
+                              }),
+                            )
+                          }
+                        >
+                          {c.autoRestartOnIdle ? "ON (auto-free mem)" : "OFF"}
+                        </button>
                       </td>
                       <td>
                         <div className="row" style={{ gap: 6 }}>

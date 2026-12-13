@@ -7,6 +7,7 @@ import type {
   EngineMode,
   ModelDto,
   ProfileDto,
+  ProxyDto,
   TabDto,
   TaskStatusDto,
   UnifiedTaskResult,
@@ -42,6 +43,7 @@ export default function ChromeDetailPage() {
   const [chrome, setChrome] = useState<ChromeDto | null>(null);
   const [profiles, setProfiles] = useState<ProfileDto[]>([]);
   const [models, setModels] = useState<ModelDto[]>([]);
+  const [proxies, setProxies] = useState<ProxyDto[]>([]);
   const [engines, setEngines] = useState<EngineDto[]>([]);
   const [tabs, setTabs] = useState<TabDto[]>([]);
   const [downloads, setDownloads] = useState<ChromeDownloadFile[]>([]);
@@ -66,10 +68,11 @@ export default function ChromeDetailPage() {
 
   const load = useCallback(async () => {
     try {
-      const [c, profList, modelList, engineList, taskList, dlList] = await Promise.all([
+      const [c, profList, modelList, proxyList, engineList, taskList, dlList] = await Promise.all([
         apiClient.getChrome(chromeId),
         apiClient.listProfiles(),
         apiClient.listModels(),
+        apiClient.listProxies().catch(() => []),
         apiClient.listEngines(),
         apiClient.listTasks({ chromeId }),
         apiClient.listChromeDownloads(chromeId).catch(() => []),
@@ -77,6 +80,7 @@ export default function ChromeDetailPage() {
       setChrome(c);
       setProfiles(profList);
       setModels(modelList);
+      setProxies(proxyList);
       setEngines(engineList);
       setRecentTasks(taskList.slice(0, 10));
       setDownloads(dlList);
@@ -304,6 +308,12 @@ export default function ChromeDetailPage() {
                 <span className={`badge ${modeInfo?.badgeClass}`}>
                   {modeInfo?.label}
                 </span>
+                <span className={`badge ${chrome.autoRestartOnIdle ? "accent" : "neutral"}`}>
+                  Idle Auto-Restart: {chrome.autoRestartOnIdle ? "ON" : "OFF"}
+                </span>
+                <span className={`badge ${chrome.proxyId ? "accent" : "neutral"}`}>
+                  {chrome.proxyId ? `Proxy: ${chrome.proxyLabel ?? chrome.proxyId}` : "Direct (No Proxy)"}
+                </span>
               </div>
               <div className="muted" style={{ marginTop: 10, lineHeight: 1.7 }}>
                 ID: <code>{chrome.id}</code> · Profile:{" "}
@@ -314,7 +324,34 @@ export default function ChromeDetailPage() {
               </div>
               <div className="muted" style={{ marginTop: 4 }}>
                 Default AI Key: <code>{autoModelSummary}</code>{" "}
-                (<Link href="/models" className="link-accent">Manage AI Keys</Link>)
+                (<Link href="/models" className="link-accent">Manage AI Keys</Link>) ·{" "}
+                <Link href="/proxies" className="link-accent">Manage Proxies</Link>
+              </div>
+              <div className="row" style={{ marginTop: 8, gap: 8 }}>
+                <label htmlFor="detail-proxy-select" className="muted" style={{ fontSize: 12.5 }}>
+                  Outbound Proxy:
+                </label>
+                <select
+                  id="detail-proxy-select"
+                  className="select"
+                  style={{ width: "auto", minWidth: 210, padding: "5px 10px", fontSize: 12.5 }}
+                  value={chrome.proxyId ?? ""}
+                  disabled={busyLifecycle || chrome.controlMode === "ai_busy"}
+                  title="Switching proxy gracefully flushes Profile and recreates only this Chrome container"
+                  onChange={(e) => {
+                    const nextProxyId = e.target.value ? e.target.value : null;
+                    void runLifecycle(() =>
+                      apiClient.updateChrome(chromeId, { proxyId: nextProxyId }),
+                    );
+                  }}
+                >
+                  <option value="">Direct (No Proxy)</option>
+                  {proxies.map((px) => (
+                    <option key={px.id} value={px.id}>
+                      {px.name} ({px.urlMasked})
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
 
@@ -348,6 +385,21 @@ export default function ChromeDetailPage() {
                   </button>
                 </>
               )}
+              <button
+                type="button"
+                className="btn secondary"
+                disabled={busyLifecycle}
+                title="Restart only this Chrome after a task completes and its queue is empty"
+                onClick={() =>
+                  void runLifecycle(() =>
+                    apiClient.updateChrome(chromeId, {
+                      autoRestartOnIdle: !chrome.autoRestartOnIdle,
+                    }),
+                  )
+                }
+              >
+                {chrome.autoRestartOnIdle ? "Disable Idle Restart" : "Enable Idle Restart"}
+              </button>
               {chrome.controlMode === "human_takeover" ? (
                 <button
                   type="button"

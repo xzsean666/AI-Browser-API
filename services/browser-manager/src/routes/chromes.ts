@@ -23,6 +23,22 @@ const CreateChromeInternalSchema = z.object({
   profileId: SafeIdentifierSchema,
   browserType: BrowserTypeSchema.optional().default("chrome"),
   autoStart: z.boolean().optional().default(true),
+  proxyUrl: z.string().max(500).nullable().optional(),
+  proxyBypass: z.string().max(1000).nullable().optional(),
+});
+
+const RecreateChromeInternalSchema = z.object({
+  profileId: SafeIdentifierSchema.optional(),
+  browserType: BrowserTypeSchema.optional(),
+  autoStart: z.boolean().optional(),
+  proxyUrl: z.string().max(500).nullable().optional(),
+  proxyBypass: z.string().max(1000).nullable().optional(),
+});
+
+const TestProxyBodySchema = z.object({
+  host: z.string().trim().min(1).max(255),
+  port: z.number().int().min(1).max(65535),
+  timeoutMs: z.number().int().min(200).max(15_000).optional(),
 });
 
 const OpenTabBodySchema = z.object({
@@ -84,6 +100,29 @@ export function registerChromeRoutes(
 
   app.post<{ Params: { id: string } }>("/internal/chromes/:id/restart", async (req) => {
     return chromeLifecycle.restartChrome(req.params.id);
+  });
+
+  app.post<{ Params: { id: string } }>("/internal/chromes/:id/recreate", async (req) => {
+    const parsed = RecreateChromeInternalSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      throw new ManagerError(400, "VALIDATION_ERROR", parsed.error.issues[0]?.message ?? "Invalid payload");
+    }
+    return chromeLifecycle.recreateChrome({
+      chromeId: req.params.id,
+      ...parsed.data,
+    });
+  });
+
+  app.post("/internal/proxies/test", async (req) => {
+    const parsed = TestProxyBodySchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      throw new ManagerError(400, "VALIDATION_ERROR", parsed.error.issues[0]?.message ?? "Invalid proxy test payload");
+    }
+    return chromeLifecycle.testProxyConnectivity(
+      parsed.data.host,
+      parsed.data.port,
+      parsed.data.timeoutMs,
+    );
   });
 
   app.delete<{ Params: { id: string } }>("/internal/chromes/:id", async (req) => {

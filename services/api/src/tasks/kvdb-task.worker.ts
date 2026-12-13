@@ -271,6 +271,53 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
     await this.chromesService.setControlMode(chromeId, targetMode).catch(() => {});
   }
 
+  /**
+   * Restarts only the specified Chrome container when `autoRestartOnIdle` is enabled,
+   * controlMode is `idle` (never interrupting `human_takeover`), and this Chrome has no
+   * remaining queued/running/verifying/paused tasks.
+   */
+  private async maybeAutoRestartIdleChrome(
+    chromeId: string,
+    completedTaskId: string,
+  ): Promise<void> {
+    const latestChrome = await this.kvdb.chromes.get(chromeId).catch(() => undefined);
+    if (
+      !latestChrome ||
+      latestChrome.status !== "running" ||
+      !latestChrome.autoRestartOnIdle ||
+      latestChrome.controlMode !== "idle"
+    ) {
+      return;
+    }
+    const pendingForChrome = await this.kvdb.tasks.findRecords({
+      where: {
+        chromeId,
+        status: {
+          $in: [
+            "queued",
+            "running",
+            "verifying",
+            "waiting_login",
+            "waiting_verification",
+            "waiting_human",
+          ],
+        },
+      },
+      limit: 1,
+    });
+    if (pendingForChrome.length > 0) {
+      return;
+    }
+    try {
+      await this.chromesService.restartChrome(chromeId);
+      await this.kvdb.recordAuditLog("system", "chrome.auto_restart_idle", chromeId, {
+        taskId: completedTaskId,
+      });
+    } catch {
+      // Best-effort idle memory recovery; never fail a completed task
+    }
+  }
+
   async processJob(job: Job<BrowserTaskJobPayload>): Promise<void> {
     const taskId = job.payload.taskId;
     const taskRec = await this.kvdb.tasks.getRecord(taskId);
@@ -423,6 +470,9 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
           cdpWsUrl,
           targetId: freshTask.tabId,
           tabStrategy: freshTask.tabStrategy,
+          ...(freshTask.closeTabOnComplete !== undefined
+            ? { closeTabOnComplete: freshTask.closeTabOnComplete }
+            : {}),
           instruction: freshTask.instruction,
           actions: actionsToRun,
           extractionSchema: freshTask.extractionSchema,
@@ -527,6 +577,9 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
           errCode,
           err instanceof Error ? err.message : String(err),
         );
+        if (errCode !== "CHROME_UNAVAILABLE") {
+          await this.maybeAutoRestartIdleChrome(task.chromeId, taskId);
+        }
         return;
       }
 
@@ -563,6 +616,7 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
       const afterExecTask = await this.kvdb.tasks.get(taskId);
       if (afterExecTask?.status === "cancelled") {
         await this.restoreControlModeIfNotTakeover(task.chromeId, "idle");
+        await this.maybeAutoRestartIdleChrome(task.chromeId, taskId);
         return;
       }
 
@@ -643,6 +697,7 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
       const beforeFinalSave = await this.kvdb.tasks.get(taskId);
       if (beforeFinalSave?.status === "cancelled") {
         await this.restoreControlModeIfNotTakeover(task.chromeId, "idle");
+        await this.maybeAutoRestartIdleChrome(task.chromeId, taskId);
         return;
       }
 
@@ -685,6 +740,9 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
 
       if (!isWaiting && finalTask.webhookUrl) {
         webhookTaskToSend = finalTask;
+      }
+      if (!isWaiting) {
+        await this.maybeAutoRestartIdleChrome(task.chromeId, taskId);
       }
     } finally {
       await lock.release().catch(() => {});

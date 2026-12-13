@@ -1,8 +1,9 @@
-import { Body, Controller, Delete, Get, Inject, Param, Post, Query, Req, Res } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Inject, Param, Post, Put, Query, Req, Res } from "@nestjs/common";
 import {
   ChromeWindowRequestSchema,
   CreateChromeSchema,
   CreateTabSchema,
+  UpdateChromeSchema,
   type ChromeDownloadFile,
   type ChromeDto,
   type ChromeWindowRequest,
@@ -10,6 +11,7 @@ import {
   type CreateChromeInput,
   type CreateTabInput,
   type TabDto,
+  type UpdateChromeInput,
 } from "@ai-browser/contracts";
 import type { Response } from "express";
 import { ZodValidationPipe } from "../common/zod-validation.pipe";
@@ -34,6 +36,15 @@ export class ChromesController {
   @Get(":id")
   getChrome(@Param("id") id: string): Promise<ChromeDto> {
     return this.chromesService.getChrome(id);
+  }
+
+  @Put(":id")
+  updateChrome(
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(UpdateChromeSchema)) body: UpdateChromeInput,
+    @Req() req?: { clientActor?: string },
+  ): Promise<ChromeDto> {
+    return this.chromesService.updateChrome(id, body, req?.clientActor ?? "admin");
   }
 
   @Post(":id/start")

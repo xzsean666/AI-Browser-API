@@ -13,6 +13,7 @@ import {
   MenuIcon,
   OverviewIcon,
   ProfileIcon,
+  ProxyIcon,
   ScheduleIcon,
   TaskIcon,
   TemplateIcon,
@@ -35,6 +36,8 @@ function renderNavIcon(href: string) {
       return <TemplateIcon className="nav-icon" />;
     case "/models":
       return <KeyModelIcon className="nav-icon" />;
+    case "/proxies":
+      return <ProxyIcon className="nav-icon" />;
     case "/engines":
       return <EngineIcon className="nav-icon" />;
     default:

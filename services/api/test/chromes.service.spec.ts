@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import type { BrowserManagerClient } from "../src/browser-manager/browser-manager.client";
 import { ChromesService } from "../src/chromes/chromes.service";
+import { CryptoService } from "../src/common/crypto.service";
 import { KvdbService } from "../src/kvdb/kvdb.service";
 import { ProfilesService } from "../src/profiles/profiles.service";
+import { ProxiesService } from "../src/proxies/proxies.service";
 
 describe("ChromesService", () => {
   it("preserves Profile on Chrome delete, blocks duplicate binding with 409, and handles takeover/release", async () => {
@@ -32,6 +34,14 @@ describe("ChromesService", () => {
           chromeId: "chr_1",
           preservedProfileId: "p1",
         }),
+        startChrome: vi.fn().mockImplementation(async (id: string) => ({
+          chromeId: id,
+          containerId: `cid_${id}`,
+          status: "running",
+          cdpHost: `ai-browser-chrome-${id}`,
+          cdpPort: 9222,
+          vncPort: 6080,
+        })),
         stopChrome: vi.fn().mockImplementation(async (id: string) => ({
           chromeId: id,
           status: "stopped",
@@ -54,10 +64,23 @@ describe("ChromesService", () => {
         }),
         deleteDownloadFile: vi.fn().mockResolvedValue({ deleted: true, filename: "orders.csv" }),
         setChromeWindowState: vi.fn().mockResolvedValue({ windowId: 1001, windowState: "maximized" }),
+        recreateChrome: vi.fn().mockImplementation(async (input: { chromeId: string; profileId?: string; autoStart?: boolean }) => ({
+          chromeId: input.chromeId,
+          profileId: input.profileId ?? "prof_1",
+          containerId: `cid_${input.chromeId}_new`,
+          containerName: `ai-browser-chrome-${input.chromeId}`,
+          status: input.autoStart ? "running" : "stopped",
+          cdpHost: `ai-browser-chrome-${input.chromeId}`,
+          cdpPort: 9222,
+          vncPort: 6080,
+          webSocketDebuggerUrl: `ws://ai-browser-chrome-${input.chromeId}:9222/devtools/browser/2`,
+        })),
       } as unknown as BrowserManagerClient;
 
+      const hexKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
       const profiles = new ProfilesService(kvdb, bmMock);
-      const chromes = new ChromesService(kvdb, bmMock, profiles);
+      const proxies = new ProxiesService(kvdb, new CryptoService(undefined, hexKey), bmMock);
+      const chromes = new ChromesService(kvdb, bmMock, profiles, proxies);
 
       const c1 = await chromes.createChrome({
         id: "chr_1",
@@ -152,6 +175,50 @@ describe("ChromesService", () => {
       await chromes.takeoverChrome("chr_3");
       const stoppedTakeover = await chromes.stopChrome("chr_3");
       expect(stoppedTakeover.controlMode).toBe("human_takeover");
+
+      // updateChrome updates autoRestartOnIdle and name while recording audit log
+      expect(c3.autoRestartOnIdle).toBe(false);
+      const updatedChr = await chromes.updateChrome("chr_3", {
+        name: "Chrome Three Updated",
+        autoRestartOnIdle: true,
+      });
+      expect(updatedChr.name).toBe("Chrome Three Updated");
+      expect(updatedChr.autoRestartOnIdle).toBe(true);
+      const fetchedChr = await chromes.getChrome("chr_3");
+      expect(fetchedChr.autoRestartOnIdle).toBe(true);
+      expect(fetchedChr.proxyId).toBeNull();
+      expect(bmMock.createChrome).toHaveBeenCalledWith(
+        expect.objectContaining({ chromeId: "chr_1", proxyUrl: null }),
+      );
+
+      // Switching proxy on Chrome triggers recreateChrome and updates proxyId/proxyLabel
+      const p1080 = await proxies.createProxy({ port: 1080 });
+      await chromes.startChrome("chr_3");
+      const switchedToProxy = await chromes.updateChrome("chr_3", { proxyId: p1080.id });
+      expect(switchedToProxy.proxyId).toBe(p1080.id);
+      expect(switchedToProxy.proxyLabel).toBe("Local HTTP :1080");
+      expect(bmMock.recreateChrome).toHaveBeenCalledWith(
+        expect.objectContaining({
+          chromeId: "chr_3",
+          autoStart: true,
+          proxyUrl: "http://host.docker.internal:1080",
+        }),
+      );
+
+      // Cannot switch proxy while ai_busy
+      await chromes.setControlMode("chr_3", "ai_busy");
+      await expect(chromes.updateChrome("chr_3", { proxyId: null })).rejects.toMatchObject({
+        status: 409,
+      });
+
+      // Switch back to Direct
+      await chromes.setControlMode("chr_3", "idle");
+      const switchedDirect = await chromes.updateChrome("chr_3", { proxyId: null });
+      expect(switchedDirect.proxyId).toBeNull();
+      expect(switchedDirect.proxyLabel).toBeNull();
+      expect(bmMock.recreateChrome).toHaveBeenLastCalledWith(
+        expect.objectContaining({ chromeId: "chr_3", proxyUrl: null }),
+      );
     } finally {
       await kvdb.onModuleDestroy();
     }

@@ -217,20 +217,25 @@ def _extract_logs_from_messages(messages: list[Any] | None) -> list[ExecutionLog
     return logs
 
 
-def _inspect_cdp_metadata(cdp_ws_url: str, preferred_target_id: str | None) -> dict[str, Any]:
-    """Best-effort read of active tab metadata from Chrome's /json/list HTTP endpoint."""
+def _list_cdp_pages(cdp_ws_url: str) -> list[dict[str, Any]] | None:
+    """Best-effort fetch of open page targets from Chrome's /json/list HTTP endpoint."""
     http_base = cdp_ws_to_http_base(cdp_ws_url)
     if not http_base or not http_base.startswith(("http://", "https://")):
-        return {}
+        return None
     try:
         resp = httpx.get(f"{http_base}/json/list", timeout=2.5)
         resp.raise_for_status()
         targets = resp.json()
     except Exception:
-        return {}
+        return None
     if not isinstance(targets, list):
-        return {}
-    pages = [t for t in targets if isinstance(t, dict) and t.get("type") == "page"]
+        return None
+    return [t for t in targets if isinstance(t, dict) and t.get("type") == "page"]
+
+
+def _inspect_cdp_metadata(cdp_ws_url: str, preferred_target_id: str | None) -> dict[str, Any]:
+    """Best-effort read of active tab metadata from Chrome's /json/list HTTP endpoint."""
+    pages = _list_cdp_pages(cdp_ws_url)
     if not pages:
         return {}
     selected = next((p for p in pages if p.get("id") == preferred_target_id), None)
@@ -244,6 +249,67 @@ def _inspect_cdp_metadata(cdp_ws_url: str, preferred_target_id: str | None) -> d
         "finalUrl": selected.get("url"),
         "pageTitle": selected.get("title"),
     }
+
+
+def _cleanup_cdp_tabs(
+    cdp_ws_url: str,
+    *,
+    initial_page_ids: list[str],
+    used_target_id: str | None,
+    close_tab_on_complete: bool | None,
+) -> None:
+    """Closes tabs opened during the task (and optionally the used tab), preserving >= 1 tab."""
+    if close_tab_on_complete is False:
+        return
+    http_base = cdp_ws_to_http_base(cdp_ws_url)
+    if not http_base or not http_base.startswith(("http://", "https://")):
+        return
+    current_pages = _list_cdp_pages(cdp_ws_url)
+    if not current_pages:
+        return
+
+    current_ids = [str(p["id"]) for p in current_pages if p.get("id")]
+    if not current_ids:
+        return
+
+    initial_set = set(initial_page_ids)
+    targets_to_close = [pid for pid in current_ids if pid not in initial_set]
+    if (
+        close_tab_on_complete is True
+        and used_target_id
+        and used_target_id in current_ids
+        and used_target_id not in targets_to_close
+    ):
+        targets_to_close.append(used_target_id)
+
+    if not targets_to_close:
+        return
+
+    page_by_id = {str(p.get("id")): p for p in current_pages if p.get("id")}
+    remaining = len(current_ids)
+    for tid in targets_to_close:
+        if remaining <= 1:
+            if close_tab_on_complete is True:
+                page_url = str(page_by_id.get(tid, {}).get("url") or "")
+                if page_url == "about:blank":
+                    break
+                try:
+                    new_resp = httpx.put(f"{http_base}/json/new?about:blank", timeout=2.5)
+                    if new_resp.status_code == 405:
+                        new_resp = httpx.get(f"{http_base}/json/new?about:blank", timeout=2.5)
+                    if not new_resp.is_success:
+                        break
+                    remaining += 1
+                except Exception:
+                    break
+            else:
+                break
+        try:
+            close_resp = httpx.get(f"{http_base}/json/close/{tid}", timeout=2.5)
+            if close_resp.is_success:
+                remaining -= 1
+        except Exception as close_exc:
+            logger.debug("Failed to close CDP tab %s: %s", tid, close_exc)
 
 
 def _is_multimodal_error(text: str | None) -> bool:
@@ -380,6 +446,18 @@ class AgentRunner:
         agent = None
         run_task: asyncio.Task[Any] | None = None
         cancel_watcher: asyncio.Task[None] | None = None
+        initial_pages = (
+            await asyncio.to_thread(_list_cdp_pages, request.cdpWsUrl)
+            if request.closeTabOnComplete is not False
+            else None
+        )
+        initial_page_ids = (
+            [str(p["id"]) for p in initial_pages if p.get("id")]
+            if initial_pages is not None
+            else None
+        )
+        used_target_id: str | None = request.targetId
+        preserve_tabs = False
 
         try:
             browser = self._browser_factory(cdp_url=request.cdpWsUrl)
@@ -529,6 +607,7 @@ class AgentRunner:
             tab_meta = await asyncio.to_thread(
                 _inspect_cdp_metadata, request.cdpWsUrl, request.targetId
             )
+            used_target_id = tab_meta.get("targetId") or request.targetId
             screenshot_bytes = extract_last_message_screenshot(messages)
             if not screenshot_bytes and browser is not None and hasattr(browser, "_screenshot"):
                 with contextlib.suppress(Exception):
@@ -552,6 +631,7 @@ class AgentRunner:
                 approved=is_approved,
             )
             if signal is not None:
+                preserve_tabs = True
                 reason, detail = signal
                 cleaned_detail = _NEEDS_HUMAN_TAG_RE.sub("", detail).strip() or reason.value
                 exec_logs.append(
@@ -668,6 +748,7 @@ class AgentRunner:
                 approved=bool(request.resumeContext and request.resumeContext.approved),
             )
             if signal is not None:
+                preserve_tabs = True
                 reason, detail = signal
                 return EngineExecuteResponse(
                     taskId=request.taskId,
@@ -703,4 +784,17 @@ class AgentRunner:
                     await browser.stop()
                 except Exception as stop_exc:
                     logger.debug("Browser daemon stop error (ignored): %s", stop_exc)
+            if (
+                not preserve_tabs
+                and request.closeTabOnComplete is not False
+                and initial_page_ids is not None
+            ):
+                with contextlib.suppress(Exception):
+                    await asyncio.to_thread(
+                        _cleanup_cdp_tabs,
+                        request.cdpWsUrl,
+                        initial_page_ids=initial_page_ids,
+                        used_target_id=used_target_id,
+                        close_tab_on_complete=request.closeTabOnComplete,
+                    )
             shutil.rmtree(workspace_dir, ignore_errors=True)

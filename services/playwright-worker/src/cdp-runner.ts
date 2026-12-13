@@ -72,6 +72,20 @@ async function resolveTargetPage(
   return { page: created, targetId: await getPageTargetId(created), createdTempPage: true };
 }
 
+async function cleanupTaskPage(page: Page, forceResetLastTab: boolean): Promise<void> {
+  const context = typeof page.context === "function" ? page.context() : null;
+  const pages = context && typeof context.pages === "function" ? context.pages() : [];
+  if (pages.length > 1) {
+    if (typeof page.close === "function") {
+      await page.close();
+    }
+    return;
+  }
+  if (forceResetLastTab && typeof page.goto === "function") {
+    await page.goto("about:blank", { waitUntil: "domcontentloaded", timeout: 5_000 });
+  }
+}
+
 /**
  * Disconnects the task-level Playwright CDP WebSocket transport returned by `connectOverCDP`.
  * In playwright-core (`_connectOverCDPImpl`), `browser.close()` invokes `chromeTransport.closeAndWait()`
@@ -132,13 +146,19 @@ export class CdpTaskRunner {
     });
 
     let browser: Browser | null = null;
+    let targetPage: Page | null = null;
+    let createdTempPage = false;
+    let executionStatus: EngineExecuteResponse["executionStatus"] = "failed";
     try {
       browser = await this.connector.connectOverCDP(request.cdpWsUrl);
-      const { page, targetId } = await resolveTargetPage(
+      const resolved = await resolveTargetPage(
         browser,
         request.tabStrategy,
         request.targetId,
       );
+      targetPage = resolved.page;
+      createdTempPage = resolved.createdTempPage;
+      const targetId = resolved.targetId;
 
       const effectiveActions =
         request.resumeContext?.approved === true
@@ -149,9 +169,9 @@ export class CdpTaskRunner {
             )
           : request.actions;
 
-      return await executeActionSequence({
+      const response = await executeActionSequence({
         taskId: request.taskId,
-        page: page as unknown as PlaywrightPageLike,
+        page: targetPage as unknown as PlaywrightPageLike,
         targetId,
         actions: effectiveActions,
         sensitiveActions:
@@ -171,8 +191,11 @@ export class CdpTaskRunner {
           });
         },
       });
+      executionStatus = response.executionStatus;
+      return response;
     } catch (err) {
       if (controller.signal.aborted) {
+        executionStatus = "cancelled";
         return {
           taskId: request.taskId,
           executionStatus: "cancelled",
@@ -205,6 +228,14 @@ export class CdpTaskRunner {
       clearTimeout(timeoutTimer);
       this.activeTasks.delete(request.taskId);
       this.taskProgress.delete(request.taskId);
+      const shouldCloseTab =
+        targetPage !== null &&
+        executionStatus !== "needs_human" &&
+        (request.closeTabOnComplete === true ||
+          (request.closeTabOnComplete !== false && createdTempPage));
+      if (shouldCloseTab && targetPage) {
+        await cleanupTaskPage(targetPage, request.closeTabOnComplete === true).catch(() => {});
+      }
       if (browser) {
         await detachCdpClient(browser).catch(() => {});
       }

@@ -59,5 +59,7 @@ describe("BrowserApiClient", () => {
     expect(downloads).toEqual([]);
     const schedules = await client.listSchedules();
     expect(schedules).toEqual([]);
+    const proxies = await client.listProxies();
+    expect(proxies).toEqual([]);
   });
 });

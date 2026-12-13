@@ -9,6 +9,7 @@ import { HealthController } from "./health/health.controller";
 import { KvdbModule } from "./kvdb/kvdb.module";
 import { ModelsModule } from "./models/models.module";
 import { ProfilesModule } from "./profiles/profiles.module";
+import { ProxiesModule } from "./proxies/proxies.module";
 import { SchedulesModule } from "./schedules/schedules.controller";
 import { TasksModule } from "./tasks/tasks.module";
 import { TemplatesModule } from "./templates/templates.controller";
@@ -106,6 +107,7 @@ export class ApiConfigModule {}
     ApiConfigModule,
     KvdbModule,
     ProfilesModule,
+    ProxiesModule,
     ChromesModule,
     VncModule,
     ModelsModule,

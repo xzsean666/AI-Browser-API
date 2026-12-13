@@ -82,9 +82,10 @@
 ### 3.2 Chromes、控制权与标签页（`/api/v1/chromes`）
 | 方法与路径 | 说明 | 状态码 |
 |---|---|---|
-| `POST /api/v1/chromes` | 创建并（默认 `autoStart: true`）启动持久化浏览器实例（Body: `{ id?, name, browserType?, profileMode?: "new" \| "existing", profileId?, profileName?, autoStart? }`） | `201 Created` |
-| `GET /api/v1/chromes` | 列出全部 Chrome 实例及 `status` / `controlMode` | `200 OK` |
+| `POST /api/v1/chromes` | 创建并（默认 `autoStart: true`）启动持久化浏览器实例（Body: `{ id?, name, browserType?, profileMode?: "new" \| "existing", profileId?, profileName?, autoStart?, autoRestartOnIdle?, proxyId? }`；`proxyId` 默认 `null` 直连） | `201 Created` |
+| `GET /api/v1/chromes` | 列出全部 Chrome 实例及 `status` / `controlMode` / `autoRestartOnIdle` / `proxyId` / `proxyLabel` | `200 OK` |
 | `GET /api/v1/chromes/:id` | 查询单个 Chrome 实例状态 | `200 OK` |
+| `PUT /api/v1/chromes/:id` | 更新单个 Chrome 实例配置（Body: `{ name?, autoRestartOnIdle?, proxyId? }`；修改 `proxyId` 会在非 `ai_busy` 下先 CDP 刷盘并无损重建该容器；开启 `autoRestartOnIdle` 后，仅当该 Chrome 任务进入终态且自身无其他排队/运行/人工等待任务时自动重启释放内存） | `200 OK` |
 | `POST /api/v1/chromes/:id/start` | 启动已停止的 Chrome 容器（自动清理残留 `Singleton*` 锁） | `201 Created` |
 | `POST /api/v1/chromes/:id/stop` | 停止运行中的 Chrome 容器 | `201 Created` |
 | `POST /api/v1/chromes/:id/restart` | 重启 Chrome 容器并保持绑定 Profile 目录 | `201 Created` |
@@ -118,6 +119,16 @@
    ws://<api-host>/ws/vnc/:id?ticket=<ticket>
    ```
    API 验证并原子删除 `vnc_tickets` 记录后，在内网转发至 `<containerName>:6080/websockify`（RFB/VNC 协议）。重放或过期 Ticket 将返回 `401 Unauthorized`。
+
+### 3.4 出网代理管理（`/api/v1/proxies`）
+| 方法与路径 | 说明 | 状态码 |
+|---|---|---|
+| `POST /api/v1/proxies` | 注册出网代理（`local_port` 模式仅传 `{ port: 1080 }` 即可生成 `Local HTTP :1080` -> `http://host.docker.internal:1080`；`custom_url` 支持远程/账密代理并采用 `AES-256-GCM` 加密存库） | `201 Created` |
+| `GET /api/v1/proxies` | 列出已配置的代理（仅返回脱敏 `urlMasked`） | `200 OK` |
+| `GET /api/v1/proxies/:id` | 查询单个代理详情 | `200 OK` |
+| `PUT /api/v1/proxies/:id` | 更新代理名称、协议、端口、URL 或绕过列表 | `200 OK` |
+| `DELETE /api/v1/proxies/:id` | 删除代理（若有 Chrome 正在使用该代理则返回 `409`） | `200 OK` |
+| `POST /api/v1/proxies/:id/test` | 从 `browser-manager` 容器内网发起 TCP 连通性探测，返回可达性与耗时 | `201 Created` |
 
 ---
 
@@ -156,6 +167,7 @@
 | `profileId` | `SafeIdentifier`（可选） | 也可直接传持久化 `Profile` ID，API 自动解析其当前绑定的运行中 Chrome（未绑定或未运行返回 `409`） |
 | `tabId` | `string`（可选） | 指定已打开标签页 `targetId`（不存在则返回 `404` 并包含 `TAB_NOT_FOUND`） |
 | `tabStrategy` | `"active" \| "new" \| "target"` | 默认 `"active"` |
+| `closeTabOnComplete` | `boolean`（可选） | 省略（默认）时采用方案 A：任务非 `needs_human` 结束后自动关闭任务期间新打开的 Tab（至少保留 1 个 Tab）；设为 `true` 同时关闭复用 Tab；设为 `false` 保留全部 Tab |
 | `mode` | `"natural" \| "actions"`（必填） | `natural` 路由自然语言引擎；`actions` 路由 Playwright 引擎 |
 | `instruction` | `string`（`natural` 模式必填非空） | 自然语言任务目标 |
 | `actions` | `ActionDSL[]`（`actions` 模式必填非空） | 结构化动作指令列表（见 5.2） |

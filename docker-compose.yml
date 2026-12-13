@@ -40,6 +40,10 @@ services:
     build:
       context: .
       dockerfile: services/api/Dockerfile
+      args:
+        HTTP_PROXY: ${BUILD_HTTP_PROXY:-}
+        HTTPS_PROXY: ${BUILD_HTTPS_PROXY:-}
+        NO_PROXY: ${BUILD_NO_PROXY:-localhost,127.0.0.1}
     image: ai-browser/api:dev
     user: "0:0"
     restart: "no"
@@ -103,6 +107,10 @@ services:
     build:
       context: .
       dockerfile: services/browser-manager/Dockerfile
+      args:
+        HTTP_PROXY: ${BUILD_HTTP_PROXY:-}
+        HTTPS_PROXY: ${BUILD_HTTPS_PROXY:-}
+        NO_PROXY: ${BUILD_NO_PROXY:-localhost,127.0.0.1}
     image: ai-browser/browser-manager:dev
     restart: unless-stopped
     environment:
@@ -140,6 +148,10 @@ services:
     build:
       context: .
       dockerfile: services/playwright-worker/Dockerfile
+      args:
+        HTTP_PROXY: ${BUILD_HTTP_PROXY:-}
+        HTTPS_PROXY: ${BUILD_HTTPS_PROXY:-}
+        NO_PROXY: ${BUILD_NO_PROXY:-localhost,127.0.0.1}
     image: ai-browser/playwright-worker:dev
     restart: unless-stopped
     environment:
@@ -159,6 +171,10 @@ services:
     build:
       context: .
       dockerfile: services/browser-use-worker/Dockerfile
+      args:
+        HTTP_PROXY: ${BUILD_HTTP_PROXY:-}
+        HTTPS_PROXY: ${BUILD_HTTPS_PROXY:-}
+        NO_PROXY: ${BUILD_NO_PROXY:-localhost,127.0.0.1}
     image: ai-browser/browser-use-worker:dev
     restart: unless-stopped
     environment:
@@ -177,6 +193,10 @@ services:
     build:
       context: .
       dockerfile: services/api/Dockerfile
+      args:
+        HTTP_PROXY: ${BUILD_HTTP_PROXY:-}
+        HTTPS_PROXY: ${BUILD_HTTPS_PROXY:-}
+        NO_PROXY: ${BUILD_NO_PROXY:-localhost,127.0.0.1}
     image: ai-browser/api:dev
     restart: unless-stopped
     ports:
@@ -226,6 +246,10 @@ services:
     build:
       context: .
       dockerfile: services/web/Dockerfile
+      args:
+        HTTP_PROXY: ${BUILD_HTTP_PROXY:-}
+        HTTPS_PROXY: ${BUILD_HTTPS_PROXY:-}
+        NO_PROXY: ${BUILD_NO_PROXY:-localhost,127.0.0.1}
     image: ai-browser/web:dev
     restart: unless-stopped
     ports:

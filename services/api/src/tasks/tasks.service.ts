@@ -216,6 +216,9 @@ export class TasksService {
         chromeId: resolvedChromeId,
         tabId: input.tabId ?? null,
         tabStrategy: input.tabId ? "target" : (input.tabStrategy ?? "active"),
+        ...(input.closeTabOnComplete !== undefined
+          ? { closeTabOnComplete: input.closeTabOnComplete }
+          : {}),
         mode: input.mode,
         instruction: input.instruction ?? null,
         actions: input.actions ?? null,
@@ -324,6 +327,9 @@ export class TasksService {
       chromeId: rec.chromeId,
       ...(rec.tabId ? { tabId: rec.tabId } : {}),
       tabStrategy: rec.tabId ? "target" : rec.tabStrategy,
+      ...(rec.closeTabOnComplete !== undefined
+        ? { closeTabOnComplete: rec.closeTabOnComplete }
+        : {}),
       mode: rec.mode,
       ...(rec.mode === "natural" && rec.instruction ? { instruction: rec.instruction } : {}),
       ...(rec.mode === "actions" && rec.actions ? { actions: rec.actions } : {}),

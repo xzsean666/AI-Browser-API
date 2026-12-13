@@ -5,9 +5,9 @@
 
 ## 状态汇总
 
-- **当前活跃任务**：无（`TASK-001` ~ `TASK-045` 已全部 `DONE`）
-- **总任务数**：45 个（`TASK-001` ~ `TASK-045` 已 100% `DONE`）
-- **下一步推荐任务**：无（已完成 M10 生产级高可用加固、Prompt 快捷模板与人机协同升级全链路交付）
+- **当前活跃任务**：无（`TASK-001` ~ `TASK-052` 已全部 `DONE`）
+- **总任务数**：52 个（`TASK-001` ~ `TASK-052` 已 100% `DONE`）
+- **下一步推荐任务**：无（已完成 M10 交付、Tab 清理/单 Chrome 空闲重启及多代理隔离管理全部任务）
 
 ---
 
@@ -105,3 +105,10 @@
 | `TASK-043` | 升级 Web 远程桌面（同源 VNC、缩放/全屏/剪贴板）、Downloads 面板与轮询容错 | `infra` / `services/web` | `TASK-041`, `TASK-042` | `DONE` | [TASK-043.md](tasks/TASK-043.md) |
 | `TASK-044` | 上线 Web Prompt 快捷模板（`PromptTemplateBar` + `/templates`）与任务高级参数复用 | `services/web` | `TASK-042`, `TASK-043` | `DONE` | [TASK-044.md](tasks/TASK-044.md) |
 | `TASK-045` | 补充 E2E 集成测试、同步运维/API 文档并执行全栈安全与回归验证 | docs / e2e / security | `TASK-039`, `TASK-044` | `DONE` | [TASK-045.md](tasks/TASK-045.md) |
+| `TASK-046` | 实现任务完成后自动关闭新建 Tab（方案 A）与 `closeTabOnComplete` 控制 | contracts / api / workers / web | `TASK-045` | `DONE` | [TASK-046.md](tasks/TASK-046.md) |
+| `TASK-047` | 实现单 Chrome 实例空闲自动重启（`autoRestartOnIdle`）以释放内存 | contracts / api / web / docs | `TASK-045` | `DONE` | [TASK-047.md](tasks/TASK-047.md) |
+| `TASK-048` | 拆分 Docker 构建代理与运行态代理，升级 `browser-manager` 单 Chrome 代理与容器无损重建 | contracts / `browser-manager` / infra | `TASK-047` | `DONE` | [TASK-048.md](tasks/TASK-048.md) |
+| `TASK-049` | 实现 `services/api` `ProxiesModule`、`kvdb.proxies` 表与连通性探测 | `services/api` | `TASK-048` | `DONE` | [TASK-049.md](tasks/TASK-049.md) |
+| `TASK-050` | 接入 `ProxiesModule` 与 `ChromesService` 单 Chrome 代理绑定/热切换 | `services/api` | `TASK-049` | `DONE` | [TASK-050.md](tasks/TASK-050.md) |
+| `TASK-051` | 上线 Web `/proxies` 独立代理管理页面与导航入口 | `services/web` | `TASK-050` | `DONE` | [TASK-051.md](tasks/TASK-051.md) |
+| `TASK-052` | 接入 Chrome 创建/列表/详情代理切换 UI 并同步文档与全栈验证 | `services/web` / docs | `TASK-051` | `DONE` | [TASK-052.md](tasks/TASK-052.md) |

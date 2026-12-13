@@ -34,6 +34,24 @@ describe("Chrome & VNC UI Helpers", () => {
       profileId: "prof_1",
       autoStart: false,
     });
+
+    expect(
+      buildCreateChromePayload({
+        name: "Auto Restart Chrome",
+        profileMode: "new",
+        profileId: "",
+        profileName: "",
+        autoStart: true,
+        autoRestartOnIdle: true,
+        proxyId: "prx_1080",
+      }),
+    ).toEqual({
+      name: "Auto Restart Chrome",
+      profileMode: "new",
+      autoStart: true,
+      autoRestartOnIdle: true,
+      proxyId: "prx_1080",
+    });
   });
 
   it("builds VNC WebSocket URLs using single-use ticket wsPath without long-lived tokens", () => {

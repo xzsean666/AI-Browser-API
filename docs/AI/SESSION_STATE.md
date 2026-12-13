@@ -1,13 +1,13 @@
 # SESSION_STATE.md — 跨 Session 恢复状态
 
 ## 当前 Goal
-完成 M10 生产级高可用加固、Prompt 快捷模板与人机协同升级（`TASK-036` ~ `TASK-045`）。
+完成多代理隔离管理与 Docker 构建/运行态代理拆分（`TASK-048` ~ `TASK-052`），衔接 `TASK-046` / `TASK-047`。
 
 ## 当前 Task
-`TASK-045`（补充 E2E 集成测试、同步运维/API 文档并执行全栈安全与回归验证）—— 已完成
+`TASK-048` ~ `TASK-052` —— 已完成
 
 ## 当前状态
-`DONE`（`TASK-001` ~ `TASK-045` 全部 `DONE`）
+`DONE`（`TASK-001` ~ `TASK-052` 全部 `DONE`）
 
 ## 已完成内容
 1. **共享契约与模板引擎基础（`TASK-036`）**：
@@ -55,24 +55,35 @@
    - **Profile + AI 定时任务（`SchedulesModule`）**：新增共享契约 `CreateScheduledTaskSchema` / `UpdateScheduledTaskSchema` / `ScheduledTaskDtoSchema`、`kvdb.scheduledTasks` 表与 `kvdb.scheduledTaskQueue`（复用 `kvdb-sdk` `queue.schedule` 的间隔/5 段 Cron 调度），提供 `/api/v1/schedules` CRUD + `POST /api/v1/schedules/:id/run` 立即触发与 `autoStartChrome` 选项；同时扩展 `POST /api/v1/tasks` 支持按 `profileId` 自动解析绑定 Chrome，并同步更新 [docs/api.md](../api.md)；Web 新增 `/schedules` 管理页面与侧边栏入口。
    - **AI 列表 / Key 复用体验升级**：`/models`（`/ai-keys`）更名为 **AI List & API Keys**，复用已有密钥下拉按 `keyFingerprint` 去重归组，展示测试失败原因 `lastTestError`，并在全站任务/Profile/定时任务模型选择器中通过 `formatModelOptionLabel` 统一展示 `AI 别名 (provider/modelName · Key #...)`。
 
+11. **任务后 Tab 自动清理（方案 A，`TASK-046`）与单 Chrome 空闲自动重启（`TASK-047`）**：
+   - **契约与 API 扩展**：`CreateTaskSchema` 与 `EngineExecuteRequestSchema` 新增可选 `closeTabOnComplete?: boolean`；`CreateChromeSchema`、`ChromeDtoSchema` 与新增 `UpdateChromeSchema`（`PUT /api/v1/chromes/:id`）支持单实例 `autoRestartOnIdle`（默认 `false`）。
+   - **双引擎方案 A Tab 清理**：`playwright-worker`（`CdpTaskRunner.run`）与 `browser-use-worker`（`AgentRunner.execute` 前后快照 `/json/list`）在非 `needs_human` 结束时默认自动关闭本次任务新建的 Tab；`closeTabOnComplete: true` 时连同复用 Tab 一起清理（仅剩 1 个 Tab 时打开/跳转 `about:blank` 防止 Chromium 进程退出）；`needs_human` 与 `closeTabOnComplete: false` 保留现场。
+   - **单 Chrome 空闲自动重启**：`KvdbTaskWorker` 在持有 `chrome:<id>` 排他锁完成任务收尾后，若该 Chrome `status === "running"`、`autoRestartOnIdle === true`、`controlMode === "idle"`（绝不中断 `human_takeover` / `paused_waiting_human`）且**该 Chrome** 无其他 `queued`/`running`/`verifying`/`waiting_*` 任务时，仅重启该 Chrome 实例并记录 `chrome.auto_restart_idle` 审计日志（绝不波及其他 Chrome）。
+   - **Web 控制台与 Lint 修复**：`TaskAdvancedFields` 增加 `Tab Cleanup on Complete` 下拉框；`ChromeForm`、`/chromes` 列表与 `/chromes/[id]` 详情页支持配置和一键切换单实例 `Idle Auto-Restart`；更新 `docs/api.md`，并在 `eslint.config.mjs` 忽略运行时 `data/**` 与 `tmp/**`。
+
+12. **单 Chrome 多代理隔离管理与 Docker 构建代理分离（`TASK-048` ~ `TASK-052`）**：
+   - **构建与运行态分离**：`docker-compose.yml` 与 `.env.example` 引入独立 `BUILD_HTTP_PROXY` / `BUILD_HTTPS_PROXY` / `BUILD_NO_PROXY` 仅供 `docker compose build` 安装依赖使用；运行时 Chrome 代理不再依赖 `.env` 写死。
+   - **容器级代理注入与无损切换**：`browser-manager` `createChrome` 支持显式 `proxyUrl: null` 强制直连；新增 `recreateChrome`（CDP `gracefulCloseBrowser` 刷盘保留 Profile/Downloads 后仅重建该容器）与 `POST /internal/proxies/test` TCP 探测接口。
+   - **API 代理中心与 Chrome 绑定**：新增 `kvdb.proxies` 表与 `/api/v1/proxies`（`local_port` 模式仅传端口如 `1080`/`1081` 自动拼成 `http://host.docker.internal:<port>`，`custom_url` 账密采用 `AES-256-GCM` 加密存库并脱敏输出）；`CreateChromeSchema` 默认 `proxyId: null`（直连），`PUT /api/v1/chromes/:id` 切换 `proxyId` 时在非 `ai_busy` 下自动无损重建容器。
+   - **Web 控制台**：新增 `/proxies` 独立管理页与侧边栏入口，支持快速添加本地端口、Test 连通性探测及使用计数；`ChromeForm`、`/chromes` 列表与 `/chromes/[id]` 详情页支持单实例随时切换直连或任意 Proxy。
+
 ## 修改过的文件
-- 镜像、契约与文档：`browser/chrome-base/Dockerfile`、`services/api/Dockerfile`、`packages/contracts/src/schemas.ts`、`packages/contracts/tests/schemas.spec.ts`、`README.md`、`docs/api.md`、`docs/AI/ARCHITECTURE.md`、`docs/AI/SESSION_STATE.md`（并删除多余文档 `docs/Frontend-Design-Skill.md`）
-- 后端与 Worker：`services/api/src/{app.module,kvdb/kvdb.service,kvdb/schemas,chromes/chromes.controller,chromes/chromes.service,engines/engine-dispatcher.client,schedules/schedules.controller,schedules/schedules.service,tasks/kvdb-task.worker,tasks/tasks.controller,tasks/tasks.module,tasks/tasks.service,vnc/vnc-proxy.gateway}.ts`、`services/browser-manager/src/{chrome-lifecycle,docker-client,profile-volumes}.ts`、`services/playwright-worker/src/{action-executor,cdp-runner,server}.ts`、`services/browser-use-worker/app/{main,agent_runner,artifacts,llm_factory,schemas}.py`
-- Web 控制台：`services/web/src/{lib/session.ts,lib/api-client.ts,lib/ui-helpers.ts,components/AppShell.tsx,components/HumanInterventionCard.tsx,components/Icons.tsx,components/PromptTemplateBar.tsx,components/TaskSubmitForm.tsx,components/VncViewer.tsx,app/api/auth/route.ts,app/api/backend/[...path]/route.ts,app/page.tsx,app/chromes/page.tsx,app/chromes/[id]/page.tsx,app/models/page.tsx,app/profiles/page.tsx,app/schedules/page.tsx,app/tasks/page.tsx,app/tasks/[id]/page.tsx,app/templates/page.tsx}`
-- 测试：`services/api/test/{chromes.service,kvdb-task.worker,schedules.service,tasks.service}.spec.ts`、`services/browser-manager/test/{docker-client,profile-volumes}.spec.ts`、`services/playwright-worker/test/{action-executor,server}.spec.ts`、`services/browser-use-worker/tests/{test_agent_runner,test_llm_factory}.py`、`services/web/test/{api-client,auth-proxy,task-ui}.spec.ts`、`tests/e2e/integration-flows.spec.ts`
+- 镜像、契约与文档：`browser/chrome-base/Dockerfile`、`services/api/Dockerfile`、`docker-compose.yml`、`.env.example`、`eslint.config.mjs`、`packages/contracts/src/schemas.ts`、`packages/contracts/tests/schemas.spec.ts`、`README.md`、`docs/api.md`、`docs/deployment.md`、`docs/AI/ARCHITECTURE.md`、`docs/AI/TASK_INDEX.md`、`docs/AI/SESSION_STATE.md`、`docs/AI/tasks/{TASK-046..TASK-052}.md`
+- 后端与 Worker：`services/api/src/{app.module,kvdb/kvdb.service,kvdb/schemas,browser-manager/browser-manager.client,chromes/chromes.controller,chromes/chromes.module,chromes/chromes.service,engines/engine-dispatcher.client,proxies/proxies.controller,proxies/proxies.module,proxies/proxies.service,schedules/schedules.controller,schedules/schedules.service,tasks/kvdb-task.worker,tasks/tasks.controller,tasks/tasks.module,tasks/tasks.service,vnc/vnc-proxy.gateway}.ts`、`services/browser-manager/src/{chrome-lifecycle,docker-client,profile-volumes,routes/chromes}.ts`、`services/playwright-worker/src/{action-executor,cdp-runner,server}.ts`、`services/browser-use-worker/app/{main,agent_runner,artifacts,llm_factory,schemas}.py`
+- Web 控制台：`services/web/src/{lib/session.ts,lib/api-client.ts,lib/ui-helpers.ts,components/AppShell.tsx,components/ChromeForm.tsx,components/HumanInterventionCard.tsx,components/Icons.tsx,components/PromptTemplateBar.tsx,components/TaskSubmitForm.tsx,components/VncViewer.tsx,app/api/auth/route.ts,app/api/backend/[...path]/route.ts,app/page.tsx,app/chromes/page.tsx,app/chromes/[id]/page.tsx,app/models/page.tsx,app/profiles/page.tsx,app/proxies/page.tsx,app/schedules/page.tsx,app/tasks/page.tsx,app/tasks/[id]/page.tsx,app/templates/page.tsx}`
+- 测试：`services/api/test/{chromes.service,kvdb-task.worker,proxies.service,schedules.service,tasks.service}.spec.ts`、`services/browser-manager/test/{chrome-routes,docker-client,profile-volumes}.spec.ts`、`services/playwright-worker/test/{action-executor,server}.spec.ts`、`services/browser-use-worker/tests/{test_agent_runner,test_llm_factory}.py`、`services/web/test/{api-client,auth-proxy,chrome-ui,task-ui}.spec.ts`、`tests/e2e/integration-flows.spec.ts`
 
 ## 已运行的验证命令及结果
-- `pnpm test` / `pnpm typecheck` / `pnpm lint` / `pnpm build`：全部通过（`contracts` 7/7、`api` 35/35、`browser-manager` 9/9、`playwright-worker` 5/5、`web` 9/9）
-- `services/browser-use-worker/.venv/bin/{python -m pytest,ruff,bandit}`：全部通过（10/10 pytest passed、`ruff` 无告警、`bandit` 0 issues）
-- `bash scripts/check-infra.sh` & `bash scripts/security-check.sh`：基础设施检查与安全脚本运行通过（上游传递依赖存在 `pnpm audit` 既有告警，脚本已放行输出）
-- 上轮全栈 Docker E2E/安全测试基线：`smoke.spec.ts`（1/1）、`integration-flows.spec.ts`（4/4）、`tests/security/audit.spec.ts`（4/4）；本轮代码改动后尚未重新执行 Docker 全栈镜像重建与实机 E2E。
+- `pnpm test && pnpm typecheck && pnpm lint && pnpm build`：全部通过（`contracts` 7/7、`api` 37/37、`browser-manager` 9/9、`playwright-worker` 6/6、`web` 9/9，含 `/proxies` 静态页面构建通过）
+- `services/browser-use-worker/.venv/bin/{python -m pytest,ruff,bandit}`：全部通过（11/11 pytest passed、`ruff` 无告警、`bandit` 0 issues）
+- 上轮基础设施/安全脚本与全栈 Docker E2E 基线：`check-infra.sh`、`security-check.sh`、`smoke.spec.ts`（1/1）、`integration-flows.spec.ts`（4/4）、`tests/security/audit.spec.ts`（4/4）；本轮代码改动后尚未重新重建 Docker 镜像或重跑 Docker 全栈 E2E。
 
 ## 未解决问题与风险假设
-1. 遵循工程规范未执行 `git commit` / `git push`，所有变更保留在工作区等待确认。
-2. 生产部署请在 `.env` 中设置 `NODE_ENV=production` 并替换全部默认密钥；启用 `TRUST_PROXY=true` 需确保仅信任前置反代。
+1. 遵循工程规范未执行 `git commit` / `git push`，所有变更保留在工作区等待确认；当前宿主机运行中的 Docker 容器尚未重建，如需在 `192.168.31.110:10300` 生效需执行镜像重建与服务重启。
+2. 本地宿主机的 `1080`/`1081` 等端口代理需开启“允许局域网连接（Allow LAN）”，容器内方可通过 `host.docker.internal:<port>` 连通（可在 `/proxies` 点击 `Test` 一键验证）。
 
 ## 下一步应该执行的 Task
-无（全部 M1–M10 共 45 个 Task 已 `DONE`）。
+无（`TASK-001` ~ `TASK-052` 已全部 `DONE`）。
 
 ## 下一次 session 应先读取的文件
 `AGENTS.md`、`docs/AI/SESSION_STATE.md`、`docs/AI/TASK_INDEX.md`、`docs/AI/DECISIONS.md`

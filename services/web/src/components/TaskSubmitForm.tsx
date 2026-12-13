@@ -27,6 +27,7 @@ export interface TaskAdvancedState {
   maxSteps: number;
   verificationMode: VerificationMode | "";
   strictVerification: boolean;
+  closeTabOnComplete?: boolean;
   sensitiveActionsText: string;
   webhookUrl: string;
 }
@@ -37,6 +38,7 @@ export const DEFAULT_TASK_ADVANCED: TaskAdvancedState = {
   maxSteps: 40,
   verificationMode: "",
   strictVerification: false,
+  closeTabOnComplete: undefined,
   sensitiveActionsText: "",
   webhookUrl: "",
 };
@@ -118,6 +120,30 @@ export function TaskAdvancedFields({
               value={value.webhookUrl}
               onChange={(e) => onChange({ ...value, webhookUrl: e.target.value })}
             />
+          </div>
+          <div>
+            <label className="field-label">Tab Cleanup on Complete</label>
+            <select
+              className="select"
+              value={
+                value.closeTabOnComplete === undefined
+                  ? ""
+                  : value.closeTabOnComplete
+                    ? "true"
+                    : "false"
+              }
+              onChange={(e) => {
+                const raw = e.target.value;
+                onChange({
+                  ...value,
+                  closeTabOnComplete: raw === "" ? undefined : raw === "true",
+                });
+              }}
+            >
+              <option value="">Auto (close task-opened tabs)</option>
+              <option value="true">Always close used tab</option>
+              <option value="false">Keep all tabs open</option>
+            </select>
           </div>
         </div>
         <div style={{ marginTop: 12 }}>

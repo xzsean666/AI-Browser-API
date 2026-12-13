@@ -24,6 +24,7 @@ import {
   MODELS_SCHEMA,
   PROFILES_SCHEMA,
   PROMPT_TEMPLATES_SCHEMA,
+  PROXIES_SCHEMA,
   SCHEDULED_TASKS_SCHEMA,
   TASKS_SCHEMA,
   TASK_EVENTS_SCHEMA,
@@ -42,6 +43,8 @@ import {
   type ProfileRecordValue,
   type PromptTemplateRecordKeys,
   type PromptTemplateRecordValue,
+  type ProxyRecordKeys,
+  type ProxyRecordValue,
   type ScheduledTaskRecordKeys,
   type ScheduledTaskRecordValue,
   type TaskEventKeys,
@@ -89,6 +92,7 @@ export class KvdbService implements OnModuleInit, OnModuleDestroy {
   readonly vncTickets: Table<VncTicketValue, VncTicketKeys>;
   readonly promptTemplates: Table<PromptTemplateRecordValue, PromptTemplateRecordKeys>;
   readonly scheduledTasks: Table<ScheduledTaskRecordValue, ScheduledTaskRecordKeys>;
+  readonly proxies: Table<ProxyRecordValue, ProxyRecordKeys>;
 
   readonly taskQueue: Queue<BrowserTaskJobPayload>;
   readonly engineHealthQueue: Queue<EngineHealthJobPayload>;
@@ -168,6 +172,10 @@ export class KvdbService implements OnModuleInit, OnModuleDestroy {
         autoBatch: false,
       },
     );
+    this.proxies = this.db.table<ProxyRecordValue, ProxyRecordKeys>("proxies", {
+      schema: PROXIES_SCHEMA,
+      autoBatch: false,
+    });
 
     // High-throughput micro-batched logs/audit tables
     this.taskEvents = this.db.table<TaskEventValue, TaskEventKeys>("task_events", {

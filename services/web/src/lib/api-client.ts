@@ -10,6 +10,7 @@ import type {
   CreateModelInput,
   CreateProfileInput,
   CreatePromptTemplateInput,
+  CreateProxyInput,
   CreateScheduledTaskInput,
   CreateTabInput,
   CreateTaskInput,
@@ -20,6 +21,8 @@ import type {
   ModelTestResult,
   ProfileDto,
   PromptTemplateDto,
+  ProxyDto,
+  ProxyTestResult,
   RenderPromptTemplateInput,
   RenderedPromptTemplate,
   ScheduledTaskDto,
@@ -30,9 +33,11 @@ import type {
   TaskQueueStats,
   TaskStatusDto,
   UnifiedTaskResult,
+  UpdateChromeInput,
   UpdateModelInput,
   UpdateProfileInput,
   UpdatePromptTemplateInput,
+  UpdateProxyInput,
   UpdateScheduledTaskInput,
   VncSessionResponse,
 } from "@ai-browser/contracts";
@@ -201,6 +206,13 @@ export class BrowserApiClient {
   createChrome(input: CreateChromeInput): Promise<ChromeDto> {
     return this.request<ChromeDto>("/api/backend/chromes", {
       method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  updateChrome(id: string, input: UpdateChromeInput): Promise<ChromeDto> {
+    return this.request<ChromeDto>(`/api/backend/chromes/${encodeURIComponent(id)}`, {
+      method: "PUT",
       body: JSON.stringify(input),
     });
   }
@@ -519,6 +531,42 @@ export class BrowserApiClient {
 
   runScheduleNow(id: string): Promise<TaskAcceptedResponse> {
     return this.request<TaskAcceptedResponse>(`/api/backend/schedules/${encodeURIComponent(id)}/run`, {
+      method: "POST",
+    });
+  }
+
+  // Outbound Proxies
+  listProxies(): Promise<ProxyDto[]> {
+    return this.request<ProxyDto[]>("/api/backend/proxies");
+  }
+
+  getProxy(id: string): Promise<ProxyDto> {
+    return this.request<ProxyDto>(`/api/backend/proxies/${encodeURIComponent(id)}`);
+  }
+
+  createProxy(input: CreateProxyInput): Promise<ProxyDto> {
+    return this.request<ProxyDto>("/api/backend/proxies", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  updateProxy(id: string, input: UpdateProxyInput): Promise<ProxyDto> {
+    return this.request<ProxyDto>(`/api/backend/proxies/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    });
+  }
+
+  deleteProxy(id: string): Promise<{ deleted: boolean; id: string }> {
+    return this.request<{ deleted: boolean; id: string }>(
+      `/api/backend/proxies/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    );
+  }
+
+  testProxy(id: string): Promise<ProxyTestResult> {
+    return this.request<ProxyTestResult>(`/api/backend/proxies/${encodeURIComponent(id)}/test`, {
       method: "POST",
     });
   }

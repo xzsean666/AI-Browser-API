@@ -1,3 +1,4 @@
+import net from "node:net";
 import { SafeIdentifierSchema } from "@ai-browser/contracts";
 import type { CdpClient } from "./cdp-client";
 import { type ManagedDockerClient, ManagerError } from "./docker-client";
@@ -120,6 +121,8 @@ export class ChromeLifecycleManager {
     profileId: string;
     browserType?: string;
     autoStart?: boolean;
+    proxyUrl?: string | null;
+    proxyBypass?: string | null;
   }): Promise<ChromeLifecycleState> {
     const safeChromeId = validateChromeId(input.chromeId);
     const safeProfileId = validateProfileId(input.profileId);
@@ -156,10 +159,18 @@ export class ChromeLifecycleManager {
       safeBrowserType,
     );
 
-    const proxyEnv = this.chromeProxy
+    // Explicit proxyUrl (including null for Direct) overrides fallback process CHROME_PROXY
+    const effectiveProxy =
+      input.proxyUrl !== undefined ? (input.proxyUrl ?? "").trim() : this.chromeProxy;
+    const effectiveBypass =
+      input.proxyBypass !== undefined
+        ? (input.proxyBypass ?? "").trim() || "localhost,127.0.0.1,::1"
+        : this.chromeProxyBypass || "localhost,127.0.0.1,::1";
+
+    const proxyEnv = effectiveProxy
       ? [
-          `CHROME_PROXY=${this.chromeProxy}`,
-          `CHROME_PROXY_BYPASS=${this.chromeProxyBypass || "localhost,127.0.0.1,::1"}`,
+          `CHROME_PROXY=${effectiveProxy}`,
+          `CHROME_PROXY_BYPASS=${effectiveBypass}`,
         ]
       : undefined;
 
@@ -310,6 +321,98 @@ export class ChromeLifecycleManager {
       vncPort: 6080,
       webSocketDebuggerUrl: version.webSocketDebuggerUrl,
     };
+  }
+
+  async recreateChrome(input: {
+    chromeId: string;
+    profileId?: string;
+    browserType?: string;
+    autoStart?: boolean;
+    proxyUrl?: string | null;
+    proxyBypass?: string | null;
+  }): Promise<ChromeLifecycleState> {
+    const safeChromeId = validateChromeId(input.chromeId);
+    const containerName = chromeContainerName(safeChromeId);
+    const summary = await this.dockerClient.inspectManagedContainer(containerName);
+    if (!summary) {
+      if (!input.profileId) {
+        throw new ManagerError(404, "CHROME_UNAVAILABLE", `Chrome container '${containerName}' not found`);
+      }
+      return this.createChrome({
+        chromeId: safeChromeId,
+        profileId: input.profileId,
+        browserType: input.browserType,
+        autoStart: input.autoStart ?? false,
+        proxyUrl: input.proxyUrl,
+        proxyBypass: input.proxyBypass,
+      });
+    }
+
+    const profileId = summary.labels["ai-browser.profileId"] || input.profileId || "";
+    const browserType = summary.labels["ai-browser.browserType"] || input.browserType || DEFAULT_BROWSER_TYPE;
+    const wasRunning = summary.state === "running";
+    const handle = await this.dockerClient.getManagedContainerHandle(containerName);
+    if (wasRunning) {
+      await this.cdpClient.gracefulCloseBrowser?.(containerName, 9222);
+      await handle.stop({ t: 10 }).catch(() => {});
+    }
+    await handle.remove({ force: true, v: false });
+
+    return this.createChrome({
+      chromeId: safeChromeId,
+      profileId,
+      browserType,
+      autoStart: input.autoStart ?? wasRunning,
+      proxyUrl: input.proxyUrl,
+      proxyBypass: input.proxyBypass,
+    });
+  }
+
+  /** Probes TCP reachability of a proxy endpoint from inside the container network. */
+  async testProxyConnectivity(
+    host: string,
+    port: number,
+    timeoutMs = 3_000,
+  ): Promise<{
+    ok: boolean;
+    host: string;
+    port: number;
+    latencyMs: number;
+    message: string;
+    testedAt: string;
+  }> {
+    const started = Date.now();
+    const cleanHost = host.trim();
+    return new Promise((resolve) => {
+      const socket = net.createConnection({ host: cleanHost, port });
+      let settled = false;
+      const done = (ok: boolean, message: string) => {
+        if (settled) return;
+        settled = true;
+        socket.destroy();
+        resolve({
+          ok,
+          host: cleanHost,
+          port,
+          latencyMs: Date.now() - started,
+          message,
+          testedAt: new Date().toISOString(),
+        });
+      };
+
+      const timer = setTimeout(() => {
+        done(false, `TCP connect to ${cleanHost}:${port} timed out after ${timeoutMs}ms`);
+      }, timeoutMs);
+
+      socket.once("connect", () => {
+        clearTimeout(timer);
+        done(true, `TCP reachable at ${cleanHost}:${port}`);
+      });
+      socket.once("error", (err) => {
+        clearTimeout(timer);
+        done(false, `TCP connect failed (${cleanHost}:${port}): ${err.message}`);
+      });
+    });
   }
 
   async deleteChrome(chromeId: string): Promise<{ deleted: true; chromeId: string; preservedProfileId: string }> {

@@ -467,4 +467,169 @@ describe("KvdbTaskWorker (Chrome Mutex, Delay Reschedule & Human Approve/Reject)
       await kvdb.onModuleDestroy();
     }
   });
+
+  it("auto-restarts only the idle Chrome with autoRestartOnIdle=true when no other tasks remain for that Chrome, and forwards closeTabOnComplete", async () => {
+    const kvdb = new KvdbService(undefined, { driver: "sqlite", url: ":memory:" });
+    await kvdb.onModuleInit();
+
+    try {
+      const restartChromeMock = vi.fn().mockImplementation(async (id: string) => ({
+        chromeId: id,
+        status: "running",
+      }));
+      const bmMock = {
+        ensureProfileVolume: vi.fn().mockResolvedValue({ profileId: "p1", volumeName: "v1" }),
+        createChrome: vi.fn().mockImplementation(async (input: { chromeId: string; profileId: string }) => ({
+          chromeId: input.chromeId,
+          profileId: input.profileId,
+          containerId: `cid_${input.chromeId}`,
+          containerName: `ai-browser-chrome-${input.chromeId}`,
+          status: "running",
+          cdpHost: `ai-browser-chrome-${input.chromeId}`,
+          cdpPort: 9222,
+          vncPort: 6080,
+          webSocketDebuggerUrl: `ws://ai-browser-chrome-${input.chromeId}:9222/devtools/browser/1`,
+        })),
+        getChromeStatus: vi.fn().mockResolvedValue({
+          status: "running",
+          webSocketDebuggerUrl: "ws://ai-browser-chrome:9222/devtools/browser/1",
+        }),
+        restartChrome: restartChromeMock,
+      } as unknown as BrowserManagerClient;
+
+      const executeMock = vi.fn().mockResolvedValue({
+        taskId: "",
+        executionStatus: "completed",
+        targetId: "T1",
+        finalUrl: "https://example.com",
+        summary: "Done",
+        artifacts: [],
+        executionLog: [],
+      });
+      const dispatcherMock = {
+        execute: executeMock,
+        cancel: vi.fn().mockResolvedValue({ cancelled: true }),
+      } as unknown as EngineDispatcherClient;
+
+      const profiles = new ProfilesService(kvdb, bmMock);
+      const chromes = new ChromesService(kvdb, bmMock, profiles);
+      await chromes.createChrome({
+        id: "chr_auto",
+        name: "Auto Restart Chrome",
+        profileMode: "new",
+        autoStart: true,
+        autoRestartOnIdle: true,
+      });
+      await chromes.createChrome({
+        id: "chr_keep",
+        name: "Persistent Chrome",
+        profileMode: "new",
+        autoStart: true,
+        autoRestartOnIdle: false,
+      });
+
+      const models = new ModelsService(kvdb, new CryptoService(undefined, hexKey));
+      const engines = new EnginesService(kvdb, dispatcherMock, undefined, { enableHealthWorker: false });
+      await engines.syncSeedEngines([
+        {
+          id: "playwright",
+          name: "Playwright",
+          url: "http://playwright-worker:3003",
+          modes: ["actions"],
+          defaultForModes: ["actions"],
+          maxConcurrency: 4,
+          enabled: true,
+        },
+      ]);
+
+      const tasks = new TasksService(kvdb, chromes, models, engines, dispatcherMock);
+      const worker = new KvdbTaskWorker(
+        kvdb,
+        chromes,
+        models,
+        dispatcherMock,
+        new ArtifactStorageService(kvdb),
+        tasks,
+        new ResultAnalyzerService(),
+        undefined,
+        { enableWorker: false },
+      );
+
+      // 1. Two tasks queued on chr_auto -> first finishes, second still queued -> MUST NOT restart yet
+      const t1 = await tasks.createTask({
+        chromeId: "chr_auto",
+        tabStrategy: "active",
+        closeTabOnComplete: true,
+        mode: "actions",
+        actions: [{ type: "goto", url: "https://example.com/1" }],
+      });
+      const t2 = await tasks.createTask({
+        chromeId: "chr_auto",
+        tabStrategy: "active",
+        mode: "actions",
+        actions: [{ type: "goto", url: "https://example.com/2" }],
+      });
+      // Unrelated queued task on chr_keep must NOT block chr_auto's idle restart
+      await tasks.createTask({
+        chromeId: "chr_keep",
+        tabStrategy: "active",
+        mode: "actions",
+        actions: [{ type: "goto", url: "https://example.com/keep" }],
+      });
+
+      await worker.processJob({
+        id: "j_auto_1",
+        state: "active",
+        priority: 95,
+        runAt: Date.now(),
+        attempts: 1,
+        maxAttempts: 3,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        payload: { taskId: t1.taskId },
+      });
+      expect(executeMock).toHaveBeenCalledWith(
+        "http://playwright-worker:3003",
+        expect.objectContaining({ closeTabOnComplete: true }),
+      );
+      expect(restartChromeMock).not.toHaveBeenCalled();
+
+      // 2. Second task finishes on chr_auto -> no remaining tasks for chr_auto -> restarts ONLY chr_auto
+      await worker.processJob({
+        id: "j_auto_2",
+        state: "active",
+        priority: 95,
+        runAt: Date.now(),
+        attempts: 1,
+        maxAttempts: 3,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        payload: { taskId: t2.taskId },
+      });
+      expect(restartChromeMock).toHaveBeenCalledTimes(1);
+      expect(restartChromeMock).toHaveBeenCalledWith("chr_auto");
+
+      const audits = await tasks.listAuditLogs({ limit: 10 });
+      expect(
+        audits.some((a) => a.action === "chrome.auto_restart_idle" && a.targetId === "chr_auto"),
+      ).toBe(true);
+
+      // 3. Task on chr_keep (autoRestartOnIdle=false) completes -> never restarts
+      const keepTasks = await tasks.listTasks({ chromeId: "chr_keep" });
+      await worker.processJob({
+        id: "j_keep_1",
+        state: "active",
+        priority: 95,
+        runAt: Date.now(),
+        attempts: 1,
+        maxAttempts: 3,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        payload: { taskId: keepTasks[0]!.taskId },
+      });
+      expect(restartChromeMock).toHaveBeenCalledTimes(1);
+    } finally {
+      await kvdb.onModuleDestroy();
+    }
+  });
 });

@@ -8,6 +8,8 @@ import type {
   HumanReason,
   ModelProvider,
   ProfileStatus,
+  ProxyMode,
+  ProxyProtocol,
   ScheduleType,
   TabStrategy,
   TaskArtifactRef,
@@ -67,6 +69,8 @@ export interface ChromeRecordValue {
   containerName: string;
   status: ChromeStatus;
   controlMode: ChromeControlMode;
+  autoRestartOnIdle?: boolean;
+  proxyId?: string | null;
   cdpHost: string | null;
   cdpPort: number | null;
   vncPort: number | null;
@@ -188,6 +192,7 @@ export interface TaskRecordValue {
   chromeId: string;
   tabId: string | null;
   tabStrategy: TabStrategy;
+  closeTabOnComplete?: boolean;
   mode: EngineMode;
   instruction: string | null;
   actions: ActionDSL[] | null;
@@ -446,6 +451,47 @@ export const SCHEDULED_TASKS_SCHEMA: MultiKeySchema<ScheduledTaskRecordKeys> = {
     name: { type: "string", index: { unique: true } },
     profileId: { type: "string", index: true },
     enabled: { type: "boolean", default: true, index: true },
+    createdAtMs: { type: "integer", index: true },
+  },
+};
+
+// ============================================================================
+// Outbound Proxies Table
+// ============================================================================
+
+export interface ProxyRecordValue {
+  id: string;
+  name: string;
+  mode: ProxyMode;
+  protocol: ProxyProtocol;
+  host: string;
+  port: number;
+  urlEncrypted: string;
+  urlIv: string;
+  urlTag: string;
+  urlMasked: string;
+  bypass: string;
+  notes: string | null;
+  lastTestStatus: "ok" | "error" | null;
+  lastTestMessage: string | null;
+  lastTestedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProxyRecordKeys extends Record<string, unknown> {
+  name: string;
+  mode: string;
+  port: number;
+  createdAtMs: number;
+}
+
+export const PROXIES_SCHEMA: MultiKeySchema<ProxyRecordKeys> = {
+  primaryKey: { name: "id", type: "string" },
+  keys: {
+    name: { type: "string", index: { unique: true } },
+    mode: { type: "string", index: true },
+    port: { type: "integer", index: true },
     createdAtMs: { type: "integer", index: true },
   },
 };

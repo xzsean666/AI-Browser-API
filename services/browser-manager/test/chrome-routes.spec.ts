@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -101,7 +102,11 @@ describe("Browser Manager HTTP Routes & Lifecycle Security", () => {
           containerRunning = false;
         }),
         restart: vi.fn(),
-        remove: removeContainerSpy,
+        remove: vi.fn().mockImplementation(async () => {
+          createdContainerExists = false;
+          containerRunning = false;
+          return removeContainerSpy();
+        }),
       })),
       listVolumes: vi.fn().mockResolvedValue({ Volumes: [] }),
       createVolume: vi.fn(),
@@ -231,5 +236,66 @@ describe("Browser Manager HTTP Routes & Lifecycle Security", () => {
     expect(removeContainerSpy).toHaveBeenCalledTimes(1);
     expect(fs.existsSync(expectedHostProfile)).toBe(true);
     expect(fs.existsSync(expectedHostDownloads)).toBe(false);
+
+    // Explicit proxyUrl=null forces Direct (no CHROME_PROXY env even when server default is set),
+    // and /recreate swaps proxy cleanly while preserving profile
+    const directRes = await app.inject({
+      method: "POST",
+      url: "/internal/chromes",
+      headers: { "x-internal-token": "mgr-secret" },
+      payload: { chromeId: "chr_1", profileId: "prof_1", autoStart: true, proxyUrl: null },
+    });
+    expect(directRes.statusCode).toBe(201);
+    const directOpts = createContainerSpy.mock.calls[1]?.[0] as {
+      Env?: string[];
+      HostConfig: { ExtraHosts?: string[] };
+    };
+    expect(directOpts.Env).toBeUndefined();
+    expect(directOpts.HostConfig.ExtraHosts).toBeUndefined();
+
+    const recreateRes = await app.inject({
+      method: "POST",
+      url: "/internal/chromes/chr_1/recreate",
+      headers: { "x-internal-token": "mgr-secret" },
+      payload: { proxyUrl: "http://host.docker.internal:1081", proxyBypass: "localhost" },
+    });
+    expect(recreateRes.statusCode).toBe(200);
+    expect(recreateRes.json().status).toBe("running");
+    const recreateOpts = createContainerSpy.mock.calls[2]?.[0] as {
+      Env?: string[];
+      HostConfig: { ExtraHosts?: string[] };
+    };
+    expect(recreateOpts.Env).toEqual([
+      "CHROME_PROXY=http://host.docker.internal:1081",
+      "CHROME_PROXY_BYPASS=localhost",
+    ]);
+    expect(recreateOpts.HostConfig.ExtraHosts).toEqual(["host.docker.internal:host-gateway"]);
+    expect(fs.existsSync(expectedHostProfile)).toBe(true);
+
+    // TCP proxy connectivity test
+    const tcpServer = net.createServer();
+    await new Promise<void>((resolve) => tcpServer.listen(0, "127.0.0.1", resolve));
+    const addr = tcpServer.address() as net.AddressInfo;
+    try {
+      const okProbe = await app.inject({
+        method: "POST",
+        url: "/internal/proxies/test",
+        headers: { "x-internal-token": "mgr-secret" },
+        payload: { host: "127.0.0.1", port: addr.port, timeoutMs: 1000 },
+      });
+      expect(okProbe.statusCode).toBe(200);
+      expect(okProbe.json().ok).toBe(true);
+    } finally {
+      await new Promise<void>((resolve) => tcpServer.close(() => resolve()));
+    }
+
+    const failProbe = await app.inject({
+      method: "POST",
+      url: "/internal/proxies/test",
+      headers: { "x-internal-token": "mgr-secret" },
+      payload: { host: "127.0.0.1", port: addr.port, timeoutMs: 500 },
+    });
+    expect(failProbe.statusCode).toBe(200);
+    expect(failProbe.json().ok).toBe(false);
   });
 });
