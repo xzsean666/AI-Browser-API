@@ -208,6 +208,13 @@ export class ModelsService {
       notes: input.notes !== undefined ? input.notes : (existing.notes ?? null),
       updatedAt: now,
     };
+    if (updated.provider === "openai_compatible" && (!updated.baseUrl || !updated.baseUrl.trim())) {
+      throw new AppHttpException(
+        400,
+        "VALIDATION_ERROR",
+        "baseUrl is required for provider 'openai_compatible'",
+      );
+    }
 
     const keys: ModelRecordKeys = {
       name: updated.name,

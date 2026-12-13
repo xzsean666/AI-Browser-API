@@ -264,6 +264,23 @@ export class TasksService {
       };
 
       await this.kvdb.tasks.set(taskId, record, { keys });
+
+      const queuePriority = Math.max(0, 100 - (input.priority ?? 5));
+      try {
+        await this.kvdb.taskQueue.push(
+          { taskId, attemptReason: "initial" },
+          {
+            priority: queuePriority,
+            delayMs: input.delayMs ?? 0,
+            maxAttempts: 3,
+            removeOnComplete: true,
+          },
+        );
+      } catch (err) {
+        await this.kvdb.tasks.delete(taskId).catch(() => {});
+        throw err;
+      }
+
       await this.recordTaskEvent(
         taskId,
         "task.queued",
@@ -271,17 +288,6 @@ export class TasksService {
         "Task accepted and queued",
         undefined,
         this.toStatusDto(record),
-      );
-
-      const queuePriority = Math.max(0, 100 - (input.priority ?? 5));
-      await this.kvdb.taskQueue.push(
-        { taskId, attemptReason: "initial" },
-        {
-          priority: queuePriority,
-          delayMs: input.delayMs ?? 0,
-          maxAttempts: 3,
-          removeOnComplete: true,
-        },
       );
 
       return this.toAcceptedResponse(record);
@@ -712,6 +718,33 @@ export class TasksService {
       },
     });
 
+    try {
+      await this.kvdb.taskQueue.push(
+        { taskId: updated.taskId, attemptReason },
+        {
+          priority: Math.max(0, 100 - updated.priority),
+          delayMs: 0,
+          maxAttempts: 3,
+          removeOnComplete: true,
+        },
+      );
+    } catch (err) {
+      await this.kvdb.tasks
+        .set(base.taskId, base, {
+          keys: {
+            chromeId: base.chromeId,
+            status: base.status,
+            mode: base.mode,
+            engineId: base.engineId,
+            modelId: base.modelId,
+            idempotencyKey: base.idempotencyKey,
+            createdAtMs,
+          },
+        })
+        .catch(() => {});
+      throw err;
+    }
+
     await this.chromesService.setControlMode(updated.chromeId, "idle").catch(() => {});
     await this.recordTaskEvent(
       updated.taskId,
@@ -720,16 +753,6 @@ export class TasksService {
       `Task re-queued after human ${attemptReason}`,
       undefined,
       this.toStatusDto(updated),
-    );
-
-    await this.kvdb.taskQueue.push(
-      { taskId: updated.taskId, attemptReason },
-      {
-        priority: Math.max(0, 100 - updated.priority),
-        delayMs: 0,
-        maxAttempts: 3,
-        removeOnComplete: true,
-      },
     );
 
     return this.toStatusDto(updated);

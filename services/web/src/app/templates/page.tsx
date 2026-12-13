@@ -72,6 +72,8 @@ export default function TemplatesPage() {
     setDefaultVarsJson(JSON.stringify(tpl.defaultVariables ?? {}, null, 2));
     setSensitiveText((tpl.sensitiveActions ?? []).join(", "));
     setVerificationMode(tpl.verificationMode ?? "");
+    setError(null);
+    setMessage(null);
   }
 
   async function handleSubmit(e: FormEvent) {

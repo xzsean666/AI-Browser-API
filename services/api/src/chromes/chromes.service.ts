@@ -141,9 +141,8 @@ export class ChromesService {
     };
 
     await this.profilesService.bindChrome(profileId, id);
-    await this.kvdb.chromes.set(id, record, { keys });
-
     try {
+      await this.kvdb.chromes.set(id, record, { keys });
       const bmState = await this.browserManager.createChrome({
         chromeId: id,
         profileId,
@@ -234,8 +233,23 @@ export class ChromesService {
           await this.saveChromeRecord(updated, Number(rec.columns.createdAtMs ?? Date.now()));
           updatedCount += 1;
         }
-      } catch {
-        // Ignore transient browser-manager unavailability or missing containers during reconciliation
+      } catch (err) {
+        // Only heal missing containers (404); ignore transient 502/503 when browser-manager is restarting
+        if (err instanceof AppHttpException && err.getStatus() === 404) {
+          const nextControlMode =
+            rec.value.controlMode === "ai_busy" ? "idle" : rec.value.controlMode;
+          if (rec.value.status !== "error" || nextControlMode !== rec.value.controlMode) {
+            const updated: ChromeRecordValue = {
+              ...rec.value,
+              containerId: null,
+              status: "error",
+              controlMode: nextControlMode,
+              updatedAt: new Date().toISOString(),
+            };
+            await this.saveChromeRecord(updated, Number(rec.columns.createdAtMs ?? Date.now()));
+            updatedCount += 1;
+          }
+        }
       }
     }
 

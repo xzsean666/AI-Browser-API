@@ -54,6 +54,22 @@ describe("TemplatesService", () => {
         deleted: true,
         id: created.id,
       });
+
+      // Switching mode without providing the new mode's required body must fail validation
+      const switchTest = await service.createTemplate({
+        name: "Switch Mode Test",
+        mode: "natural",
+        instruction: "Open https://example.com",
+      });
+      await expect(
+        service.updateTemplate(switchTest.id, { mode: "actions" }),
+      ).rejects.toMatchObject({ status: 400 });
+      const switched = await service.updateTemplate(switchTest.id, {
+        mode: "actions",
+        actionsJson: JSON.stringify([{ type: "goto", url: "https://example.com" }]),
+      });
+      expect(switched.mode).toBe("actions");
+      expect(switched.instruction).toBeNull();
     } finally {
       await kvdb.onModuleDestroy();
     }

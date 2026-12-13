@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { describeControlMode } from "../src/lib/ui-helpers";
 import { buildCreateChromePayload } from "../src/components/ChromeForm";
-import { buildVncWebSocketUrl } from "../src/components/VncViewer";
+import { VNC_STREAM_PRESETS, buildVncWebSocketUrl, getVncStreamPreset } from "../src/components/VncViewer";
 
 describe("Chrome & VNC UI Helpers", () => {
   it("constructs createChrome payloads cleanly for new vs existing profiles", () => {
@@ -85,5 +85,12 @@ describe("Chrome & VNC UI Helpers", () => {
     ).toBe("ws://192.168.1.50:10301/ws/vnc/chr_1?ticket=tkt_abc");
     expect(describeControlMode("human_takeover").badgeClass).toBe("err");
     expect(describeControlMode("paused_waiting_human").badgeClass).toBe("warn");
+
+    expect(VNC_STREAM_PRESETS[0]?.id).toBe("smooth");
+    expect(getVncStreamPreset("smooth")).toMatchObject({
+      qualityLevel: 1,
+      compressionLevel: 0,
+    });
+    expect(getVncStreamPreset("hq").qualityLevel).toBe(8);
   });
 });

@@ -48,6 +48,11 @@ describe("ModelsService", () => {
       expect(rawM1).not.toBeNull();
       expect(service.decryptApiKey(rawM1!)).toBe("sk-deepseek-1234567890");
 
+      // Switching provider to openai_compatible without baseUrl must be rejected
+      await expect(
+        service.updateModel(m1.id, { provider: "openai_compatible", baseUrl: null }),
+      ).rejects.toMatchObject({ status: 400 });
+
       // Switch default back to m1 atomically
       const switched = await service.setDefaultModel(m1.id);
       expect(switched.isDefault).toBe(true);

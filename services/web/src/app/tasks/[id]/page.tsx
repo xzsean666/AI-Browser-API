@@ -28,42 +28,66 @@ export default function TaskDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async () => {
-    try {
-      const [res, events] = await Promise.all([
-        apiClient.getTaskResult(taskId),
+  const loadMetadata = useCallback(
+    async (chromeId: string) => {
+      const [events, chr] = await Promise.all([
         apiClient.getTaskHistory(taskId).catch(() => []),
+        apiClient.getChrome(chromeId).catch(() => null),
       ]);
-      setResult(res);
       setHistory(events);
-      const chr = await apiClient.getChrome(res.chromeId).catch(() => null);
       setChrome(chr);
-      setError(null);
-      return res;
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "Failed to load task");
-      return null;
-    }
-  }, [taskId]);
+    },
+    [taskId],
+  );
+
+  const load = useCallback(
+    async (includeMetadata = true) => {
+      try {
+        const res = await apiClient.getTaskResult(taskId);
+        setResult(res);
+        setError(null);
+        if (includeMetadata) {
+          await loadMetadata(res.chromeId);
+        }
+        return res;
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : "Failed to load task");
+        return null;
+      }
+    },
+    [loadMetadata, taskId],
+  );
 
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let lastStatus: string | null = null;
 
-    async function poll() {
-      const res = await load();
+    async function poll(isInitial = false) {
+      const res = await load(isInitial);
       if (!active) return;
-      if (!res || (!res.ready && res.status !== "waiting_login" && res.status !== "waiting_verification" && res.status !== "waiting_human")) {
-        timer = setTimeout(() => void poll(), 1500);
+      const statusChanged = res !== null && lastStatus !== null && res.status !== lastStatus;
+      if (res) {
+        lastStatus = res.status;
+      }
+      if (statusChanged && !isInitial && res) {
+        void loadMetadata(res.chromeId);
+      }
+      const isWaitingHuman =
+        res?.status === "waiting_login" ||
+        res?.status === "waiting_verification" ||
+        res?.status === "waiting_human";
+      if (!res || (!res.ready && !isWaitingHuman)) {
+        timer = setTimeout(() => void poll(false), 1500);
       }
     }
 
-    void poll();
+    void poll(true);
     return () => {
       active = false;
       if (timer) clearTimeout(timer);
     };
-  }, [load]);
+  }, [load, loadMetadata]);
 
   async function handleAction(fn: () => Promise<unknown>) {
     setBusy(true);

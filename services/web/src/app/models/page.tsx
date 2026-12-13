@@ -100,6 +100,8 @@ export default function ModelsPage() {
     setApiKey("");
     setNotes(m.notes ?? "");
     setIsDefault(m.isDefault);
+    setError(null);
+    setMessage(null);
   }
 
   async function handleSubmit(e: FormEvent) {

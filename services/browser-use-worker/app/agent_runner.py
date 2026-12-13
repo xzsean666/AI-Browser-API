@@ -233,12 +233,26 @@ def _list_cdp_pages(cdp_ws_url: str) -> list[dict[str, Any]] | None:
     return [t for t in targets if isinstance(t, dict) and t.get("type") == "page"]
 
 
-def _inspect_cdp_metadata(cdp_ws_url: str, preferred_target_id: str | None) -> dict[str, Any]:
+def _inspect_cdp_metadata(
+    cdp_ws_url: str,
+    preferred_target_id: str | None,
+    *,
+    initial_page_ids: list[str] | None = None,
+    tab_strategy: TabStrategy | None = None,
+) -> dict[str, Any]:
     """Best-effort read of active tab metadata from Chrome's /json/list HTTP endpoint."""
     pages = _list_cdp_pages(cdp_ws_url)
     if not pages:
         return {}
     selected = next((p for p in pages if p.get("id") == preferred_target_id), None)
+    if not selected and tab_strategy == TabStrategy.NEW and initial_page_ids is not None:
+        initial_set = set(initial_page_ids)
+        new_pages = [p for p in pages if p.get("id") not in initial_set]
+        if new_pages:
+            selected = next(
+                (p for p in new_pages if not str(p.get("url") or "").startswith("about:")),
+                new_pages[-1],
+            )
     if not selected:
         selected = next(
             (p for p in pages if not str(p.get("url") or "").startswith("about:")),
@@ -446,9 +460,13 @@ class AgentRunner:
         agent = None
         run_task: asyncio.Task[Any] | None = None
         cancel_watcher: asyncio.Task[None] | None = None
+        need_initial_pages = (
+            request.closeTabOnComplete is not False
+            or request.tabStrategy in (TabStrategy.NEW, TabStrategy.TARGET)
+        )
         initial_pages = (
             await asyncio.to_thread(_list_cdp_pages, request.cdpWsUrl)
-            if request.closeTabOnComplete is not False
+            if need_initial_pages
             else None
         )
         initial_page_ids = (
@@ -456,6 +474,19 @@ class AgentRunner:
             if initial_pages is not None
             else None
         )
+        if (
+            request.tabStrategy == TabStrategy.TARGET
+            and request.targetId
+            and initial_page_ids is not None
+            and request.targetId not in initial_page_ids
+        ):
+            shutil.rmtree(workspace_dir, ignore_errors=True)
+            return EngineExecuteResponse(
+                taskId=request.taskId,
+                executionStatus=EngineExecutionStatus.FAILED,
+                errorCode=ErrorCode.ELEMENT_NOT_FOUND,
+                errorMessage=f"Requested tab '{request.targetId}' not found",
+            )
         used_target_id: str | None = request.targetId
         preserve_tabs = False
 
@@ -605,7 +636,11 @@ class AgentRunner:
             combined_diag = "\n".join(filter(None, [raw_text, str(raw_error or "")]))
 
             tab_meta = await asyncio.to_thread(
-                _inspect_cdp_metadata, request.cdpWsUrl, request.targetId
+                _inspect_cdp_metadata,
+                request.cdpWsUrl,
+                request.targetId,
+                initial_page_ids=initial_page_ids,
+                tab_strategy=request.tabStrategy,
             )
             used_target_id = tab_meta.get("targetId") or request.targetId
             screenshot_bytes = extract_last_message_screenshot(messages)

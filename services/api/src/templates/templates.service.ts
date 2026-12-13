@@ -232,8 +232,24 @@ export class TemplatesService implements OnModuleInit {
     }
 
     const nextMode = input.mode ?? existing.mode;
+    const nextInstruction =
+      input.instruction !== undefined ? input.instruction : existing.instruction;
     const nextActionsJson = input.actionsJson !== undefined ? input.actionsJson : existing.actionsJson;
-    if (nextMode === "actions" && nextActionsJson) {
+    if (nextMode === "natural" && (!nextInstruction || nextInstruction.trim().length === 0)) {
+      throw new AppHttpException(
+        400,
+        "VALIDATION_ERROR",
+        "instruction is required when template mode is 'natural'",
+      );
+    }
+    if (nextMode === "actions") {
+      if (!nextActionsJson || nextActionsJson.trim().length === 0) {
+        throw new AppHttpException(
+          400,
+          "VALIDATION_ERROR",
+          "actionsJson is required when template mode is 'actions'",
+        );
+      }
       this.parseActionsJsonTemplate(nextActionsJson);
     }
 
@@ -243,8 +259,8 @@ export class TemplatesService implements OnModuleInit {
       category: input.category ?? existing.category,
       description: input.description !== undefined ? input.description : existing.description,
       mode: nextMode,
-      instruction: input.instruction !== undefined ? input.instruction : existing.instruction,
-      actionsJson: nextActionsJson,
+      instruction: nextMode === "natural" ? (nextInstruction ?? "") : null,
+      actionsJson: nextMode === "actions" ? (nextActionsJson ?? null) : null,
       defaultVariables: input.defaultVariables ?? existing.defaultVariables,
       sensitiveActions: input.sensitiveActions ?? existing.sensitiveActions,
       verificationMode:

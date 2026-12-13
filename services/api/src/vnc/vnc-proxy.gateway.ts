@@ -62,6 +62,7 @@ export class VncProxyGateway implements OnApplicationBootstrap, OnModuleDestroy 
 
     const match = /^\/ws\/vnc\/([^/]+)$/.exec(parsedUrl.pathname);
     if (!match) {
+      this.rejectUpgrade(clientSocket, 404, "Not Found");
       return;
     }
 
@@ -77,12 +78,22 @@ export class VncProxyGateway implements OnApplicationBootstrap, OnModuleDestroy 
     const upstream = this.connectUpstream(validTicket.containerName, validTicket.vncPort);
     let connected = false;
 
+    const ALLOWED_WS_HEADERS = new Set([
+      "upgrade",
+      "connection",
+      "sec-websocket-key",
+      "sec-websocket-version",
+      "sec-websocket-protocol",
+      "sec-websocket-extensions",
+      "origin",
+    ]);
+
     const forwardLines: string[] = [
       "GET /websockify HTTP/1.1",
       `Host: ${validTicket.containerName}:${validTicket.vncPort}`,
     ];
     for (const [key, val] of Object.entries(req.headers)) {
-      if (!val || key.toLowerCase() === "host") continue;
+      if (!val || !ALLOWED_WS_HEADERS.has(key.toLowerCase())) continue;
       if (Array.isArray(val)) {
         for (const item of val) forwardLines.push(`${key}: ${item}`);
       } else {
@@ -106,7 +117,15 @@ export class VncProxyGateway implements OnApplicationBootstrap, OnModuleDestroy 
       if (!upstream.destroyed) upstream.destroy();
     };
 
-    upstream.on("error", cleanup);
+    upstream.on("error", () => {
+      clearTimeout(connectTimer);
+      if (!connected && !clientSocket.destroyed) {
+        this.rejectUpgrade(clientSocket, 502, "Bad Gateway");
+      } else if (!clientSocket.destroyed) {
+        clientSocket.destroy();
+      }
+      if (!upstream.destroyed) upstream.destroy();
+    });
     clientSocket.on("error", cleanup);
     upstream.on("close", () => {
       clearTimeout(connectTimer);
@@ -124,6 +143,11 @@ export class VncProxyGateway implements OnApplicationBootstrap, OnModuleDestroy 
         upstream.destroy();
         return;
       }
+      // Disable Nagle's algorithm on both sockets for low-latency VNC input and frame streaming
+      const clientTcp = clientSocket as Duplex & { setNoDelay?: (noDelay?: boolean) => void };
+      const upstreamTcp = upstream as Duplex & { setNoDelay?: (noDelay?: boolean) => void };
+      clientTcp.setNoDelay?.(true);
+      upstreamTcp.setNoDelay?.(true);
       upstream.write(forwardLines.join("\r\n"));
       if (head.length > 0) {
         upstream.write(head);

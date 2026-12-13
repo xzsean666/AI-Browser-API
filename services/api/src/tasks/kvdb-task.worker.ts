@@ -501,21 +501,23 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
         };
 
         let progressPolling = false;
+        let progressStopped = false;
+        let inFlightProgress: Promise<void> | null = null;
         let lastProgressSig = "";
         const progressTimer =
           typeof this.engineDispatcher.getProgress === "function"
             ? setInterval(() => {
-                if (progressPolling) return;
+                if (progressPolling || progressStopped) return;
                 progressPolling = true;
-                void (async () => {
+                inFlightProgress = (async () => {
                   try {
                     const prog = await this.engineDispatcher.getProgress!(engine.url, taskId);
-                    if (!prog || !prog.running) return;
+                    if (progressStopped || !prog || !prog.running) return;
                     const sig = `${prog.step}:${prog.detail ?? ""}:${prog.logs?.length ?? 0}`;
                     if (sig === lastProgressSig) return;
                     lastProgressSig = sig;
                     const latest = await this.kvdb.tasks.get(taskId);
-                    if (!latest || latest.status !== "running") return;
+                    if (progressStopped || !latest || latest.status !== "running") return;
                     const maxBudget = Math.max(1, prog.maxSteps ?? freshTask.maxSteps);
                     const pct = Math.min(85, Math.max(12, Math.round(10 + (prog.step / maxBudget) * 75)));
                     const updatedRunning: TaskRecordValue = {
@@ -528,11 +530,13 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
                           : latest.executionLog,
                       updatedAt: new Date().toISOString(),
                     };
+                    if (progressStopped) return;
                     await this.saveTask(updatedRunning, createdAtMs);
                   } catch {
                     // Best-effort live progress polling
                   } finally {
                     progressPolling = false;
+                    inFlightProgress = null;
                   }
                 })();
               }, 1_500)
@@ -541,7 +545,9 @@ export class KvdbTaskWorker implements OnModuleInit, OnModuleDestroy {
         try {
           engineResp = await this.engineDispatcher.execute(engine.url, executePayload);
         } finally {
+          progressStopped = true;
           if (progressTimer) clearInterval(progressTimer);
+          if (inFlightProgress) await inFlightProgress;
         }
       } catch (err) {
         await this.restoreControlModeIfNotTakeover(task.chromeId, "idle");

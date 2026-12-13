@@ -219,6 +219,23 @@ describe("ChromesService", () => {
       expect(bmMock.recreateChrome).toHaveBeenLastCalledWith(
         expect.objectContaining({ chromeId: "chr_3", proxyUrl: null }),
       );
+
+      // reconcileChromeStatuses marks missing containers (404) as error and clears ai_busy, while ignoring transient 503
+      const { AppHttpException } = await import("../src/common/http-exception.filter");
+      await chromes.setControlMode("chr_3", "ai_busy");
+      (bmMock as unknown as { getChromeStatus: ReturnType<typeof vi.fn> }).getChromeStatus = vi
+        .fn()
+        .mockRejectedValueOnce(new AppHttpException(503, "CHROME_UNAVAILABLE", "BM restarting", undefined, true));
+      expect(await chromes.reconcileChromeStatuses()).toBe(0);
+      expect((await chromes.getChrome("chr_3")).status).toBe("running");
+
+      (bmMock as unknown as { getChromeStatus: ReturnType<typeof vi.fn> }).getChromeStatus = vi
+        .fn()
+        .mockRejectedValueOnce(new AppHttpException(404, "CHROME_UNAVAILABLE", "Container not found"));
+      expect(await chromes.reconcileChromeStatuses()).toBe(1);
+      const healed = await chromes.getChrome("chr_3");
+      expect(healed.status).toBe("error");
+      expect(healed.controlMode).toBe("idle");
     } finally {
       await kvdb.onModuleDestroy();
     }

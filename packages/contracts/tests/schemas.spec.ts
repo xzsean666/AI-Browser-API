@@ -322,6 +322,12 @@ describe("Canonical Error Codes and Async Contracts", () => {
     );
     expect(() => CreateProxySchema.parse({ mode: "local_port" })).toThrow();
     expect(() =>
+      CreateProxySchema.parse({ mode: "local_port", port: 1080, host: "bad host\nEVIL=1" }),
+    ).toThrow();
+    expect(() =>
+      CreateProxySchema.parse({ mode: "local_port", port: 1080, bypass: "localhost\nEVIL=1" }),
+    ).toThrow();
+    expect(() =>
       CreateProxySchema.parse({ mode: "custom_url", url: "ftp://1.2.3.4:21" }),
     ).toThrow();
     expect(UpdateProxySchema.parse({ port: 1081 }).port).toBe(1081);

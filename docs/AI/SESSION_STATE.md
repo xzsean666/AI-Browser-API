@@ -67,6 +67,23 @@
    - **API 代理中心与 Chrome 绑定**：新增 `kvdb.proxies` 表与 `/api/v1/proxies`（`local_port` 模式仅传端口如 `1080`/`1081` 自动拼成 `http://host.docker.internal:<port>`，`custom_url` 账密采用 `AES-256-GCM` 加密存库并脱敏输出）；`CreateChromeSchema` 默认 `proxyId: null`（直连），`PUT /api/v1/chromes/:id` 切换 `proxyId` 时在非 `ai_busy` 下自动无损重建容器。
    - **Web 控制台**：新增 `/proxies` 独立管理页与侧边栏入口，支持快速添加本地端口、Test 连通性探测及使用计数；`ChromeForm`、`/chromes` 列表与 `/chromes/[id]` 详情页支持单实例随时切换直连或任意 Proxy。
 
+13. **2026-12-13 全面项目审计、评分与加固优化**：
+   - **安全与权限边界加固**：[vnc-proxy.gateway.ts](../../services/api/src/vnc/vnc-proxy.gateway.ts) 对转发至 `chrome-*` 容器 `websockify` 的 WebSocket 握手头改用白名单过滤（剥离 `Cookie`/`Authorization` 等控制面凭据，防止 `ai_browser_session` 或 Bearer Token 泄入浏览器容器网络），未匹配 `/ws/vnc/:id` 的升级请求明确返回 `404` 并销毁 socket，上游连接前报错返回 `502`。
+   - **并发竞态与状态原子性修复**：
+     - [kvdb-task.worker.ts](../../services/api/src/tasks/kvdb-task.worker.ts) 修复 `progressTimer` 在 `execute()` 结束瞬间的异步竞态（引入 `progressStopped` 标记并在 `finally` 等待 `inFlightProgress` 收敛），消除在途进度轮询将已终态任务回写为 `running` 的风险。
+     - [chromes.service.ts](../../services/api/src/chromes/chromes.service.ts) `reconcileChromeStatuses()` 遇到 `404`（容器被外部删除）时自动自愈标为 `error` 并清理残留 `ai_busy`（仍忽略 `502`/`503` 瞬断）；`createChrome()` 将 `chromes.set` 纳入异常回滚防止 `profile` 孤儿绑定。
+     - [tasks.service.ts](../../services/api/src/tasks/tasks.service.ts) `createTask()` 与 `requeueAfterHuman()` 在 `taskQueue.push` 失败时回滚任务记录，避免无对应队列任务的僵尸 `queued` 记录。
+     - [models.service.ts](../../services/api/src/models/models.service.ts) `updateModel()` 校验切至 `openai_compatible` 时必须具备非空 `baseUrl`；[templates.service.ts](../../services/api/src/templates/templates.service.ts) `updateTemplate()` 校验切换模式时必需字段非空并清理旧模式字段。
+     - [schemas.ts](../../packages/contracts/src/schemas.ts) `CreateProxySchema`/`UpdateProxySchema` 禁止 `host`/`url`/`bypass` 包含换行或空白注入字符。
+   - **跨引擎一致性和前端轮询降载**：
+     - [agent_runner.py](../../services/browser-use-worker/app/agent_runner.py) 补齐 `tabStrategy="target"` 不存在标签页快速失败（`ELEMENT_NOT_FOUND`）与 `tabStrategy="new"` 优先读取新开标签页元数据；[action-executor.ts](../../services/playwright-worker/src/action-executor.ts) 为敏感暂停截图补充 `5000ms` 超时保护。
+     - [tasks/[id]/page.tsx](../../services/web/src/app/tasks/[id]/page.tsx) 轮询拆分：运行中仅轮询 `getTaskResult`，仅在首屏与状态变化时拉取 `getTaskHistory` 与 `getChrome`，降低 ~66% BFF 轮询请求量以缓解网关 IP 限流压力；[models/page.tsx](../../services/web/src/app/models/page.tsx) 与 [templates/page.tsx](../../services/web/src/app/templates/page.tsx) `startEdit` 清空旧提示。
+
+   - **前端图形控制（noVNC）极致流畅度优化**：
+     - [supervisord.conf](../../browser/chrome-base/supervisord.conf) 为 `x11vnc` 配置 `-wait 5 -defer 5 -wait_ui 2 -nowf -speeds lan -sb 15`（大幅降低轮询与帧合并延迟；无前端连接时 `x11vnc` 不拉帧，后台 AI 任务零额外开销）。
+     - [vnc-proxy.gateway.ts](../../services/api/src/vnc/vnc-proxy.gateway.ts) 对客户端与上游 TCP socket 均启用 `setNoDelay(true)`（关闭 Nagle 缓冲消除交互卡顿）。
+     - [VncViewer.tsx](../../services/web/src/components/VncViewer.tsx) 默认采用 `Smooth (Max FPS)` 预设（`qualityLevel = 1`、`compressionLevel = 0`），并支持在连接前后实时切换 `Smooth (Max FPS)` / `Balanced` / `Crisp (HQ)`。
+
 ## 修改过的文件
 - 镜像、契约与文档：`browser/chrome-base/Dockerfile`、`services/api/Dockerfile`、`docker-compose.yml`、`.env.example`、`eslint.config.mjs`、`packages/contracts/src/schemas.ts`、`packages/contracts/tests/schemas.spec.ts`、`README.md`、`docs/api.md`、`docs/deployment.md`、`docs/AI/ARCHITECTURE.md`、`docs/AI/TASK_INDEX.md`、`docs/AI/SESSION_STATE.md`、`docs/AI/tasks/{TASK-046..TASK-052}.md`
 - 后端与 Worker：`services/api/src/{app.module,kvdb/kvdb.service,kvdb/schemas,browser-manager/browser-manager.client,chromes/chromes.controller,chromes/chromes.module,chromes/chromes.service,engines/engine-dispatcher.client,proxies/proxies.controller,proxies/proxies.module,proxies/proxies.service,schedules/schedules.controller,schedules/schedules.service,tasks/kvdb-task.worker,tasks/tasks.controller,tasks/tasks.module,tasks/tasks.service,vnc/vnc-proxy.gateway}.ts`、`services/browser-manager/src/{chrome-lifecycle,docker-client,profile-volumes,routes/chromes}.ts`、`services/playwright-worker/src/{action-executor,cdp-runner,server}.ts`、`services/browser-use-worker/app/{main,agent_runner,artifacts,llm_factory,schemas}.py`
@@ -74,9 +91,9 @@
 - 测试：`services/api/test/{chromes.service,kvdb-task.worker,proxies.service,schedules.service,tasks.service}.spec.ts`、`services/browser-manager/test/{chrome-routes,docker-client,profile-volumes}.spec.ts`、`services/playwright-worker/test/{action-executor,server}.spec.ts`、`services/browser-use-worker/tests/{test_agent_runner,test_llm_factory}.py`、`services/web/test/{api-client,auth-proxy,chrome-ui,task-ui}.spec.ts`、`tests/e2e/integration-flows.spec.ts`
 
 ## 已运行的验证命令及结果
-- `pnpm test && pnpm typecheck && pnpm lint && pnpm build`：全部通过（`contracts` 7/7、`api` 37/37、`browser-manager` 9/9、`playwright-worker` 6/6、`web` 9/9，含 `/proxies` 静态页面构建通过）
-- `services/browser-use-worker/.venv/bin/{python -m pytest,ruff,bandit}`：全部通过（11/11 pytest passed、`ruff` 无告警、`bandit` 0 issues）
-- 上轮基础设施/安全脚本与全栈 Docker E2E 基线：`check-infra.sh`、`security-check.sh`、`smoke.spec.ts`（1/1）、`integration-flows.spec.ts`（4/4）、`tests/security/audit.spec.ts`（4/4）；本轮代码改动后尚未重新重建 Docker 镜像或重跑 Docker 全栈 E2E。
+- `pnpm build && pnpm test && pnpm typecheck && pnpm lint`：全部通过（`contracts` 7/7、`api` 39/39（含新增 `vnc-proxy.gateway.spec.ts` 与并发/自愈回归单测）、`browser-manager` 9/9、`playwright-worker` 6/6、`web` 9/9；Next.js 14 个静态路由构建通过）
+- `services/browser-use-worker/.venv/bin/{python -m pytest,ruff,bandit}`：全部通过（12/12 pytest passed、`ruff` 无告警、`bandit` 0 issues across 1219 LOC）
+- `bash scripts/check-infra.sh` & `bash scripts/security-check.sh`：基础设施隔离检查与 SAST/Secret 门禁全部通过（`pnpm audit` 维持 11 项已知上游/开发依赖告警，见 `AUDIT_REPORT.md`）
 
 ## 未解决问题与风险假设
 1. 遵循工程规范未执行 `git commit` / `git push`，所有变更保留在工作区等待确认；当前宿主机运行中的 Docker 容器尚未重建，如需在 `192.168.31.110:10300` 生效需执行镜像重建与服务重启。

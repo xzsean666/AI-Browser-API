@@ -164,7 +164,7 @@ export async function executeActionSequence(
       });
       // Capture pre-action screenshot for human review
       try {
-        const buf = await page.screenshot({ fullPage: false, type: "png" });
+        const buf = await page.screenshot({ fullPage: false, type: "png", timeout: 5_000 });
         artifacts.push({
           type: "screenshot",
           mimeType: "image/png",

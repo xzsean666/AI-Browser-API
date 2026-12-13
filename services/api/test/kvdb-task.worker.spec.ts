@@ -632,4 +632,128 @@ describe("KvdbTaskWorker (Chrome Mutex, Delay Reschedule & Human Approve/Reject)
       await kvdb.onModuleDestroy();
     }
   });
+
+  it("does not allow an in-flight progress poll to overwrite a completed task back to running", async () => {
+    const kvdb = new KvdbService(undefined, { driver: "sqlite", url: ":memory:" });
+    await kvdb.onModuleInit();
+
+    try {
+      const bmMock = {
+        ensureProfileVolume: vi.fn().mockResolvedValue({ profileId: "p_race", volumeName: "v1" }),
+        createChrome: vi.fn().mockResolvedValue({
+          chromeId: "chr_race",
+          profileId: "p_race",
+          containerId: "cid_race",
+          containerName: "ai-browser-chrome-chr_race",
+          status: "running",
+          cdpHost: "ai-browser-chrome-chr_race",
+          cdpPort: 9222,
+          vncPort: 6080,
+          webSocketDebuggerUrl: "ws://ai-browser-chrome-chr_race:9222/devtools/browser/1",
+        }),
+        getChromeStatus: vi.fn().mockResolvedValue({
+          status: "running",
+          webSocketDebuggerUrl: "ws://ai-browser-chrome-chr_race:9222/devtools/browser/1",
+        }),
+      } as unknown as BrowserManagerClient;
+
+      let resolveProgress!: (val: unknown) => void;
+      const progressPromise = new Promise((resolve) => {
+        resolveProgress = resolve;
+      });
+
+      const dispatcherMock = {
+        execute: vi.fn().mockImplementation(async () => {
+          await new Promise((r) => setTimeout(r, 1650));
+          return {
+            taskId: "",
+            executionStatus: "completed",
+            targetId: "T1",
+            finalUrl: "https://example.com",
+            summary: "Completed",
+            artifacts: [],
+            executionLog: [],
+          };
+        }),
+        getProgress: vi.fn().mockImplementation(() => progressPromise),
+        cancel: vi.fn().mockResolvedValue({ cancelled: true }),
+      } as unknown as EngineDispatcherClient;
+
+      const profiles = new ProfilesService(kvdb, bmMock);
+      const chromes = new ChromesService(kvdb, bmMock, profiles);
+      await chromes.createChrome({
+        id: "chr_race",
+        name: "Race Chrome",
+        profileMode: "new",
+        autoStart: true,
+      });
+
+      const models = new ModelsService(kvdb, new CryptoService(undefined, hexKey));
+      const engines = new EnginesService(kvdb, dispatcherMock, undefined, {
+        enableHealthWorker: false,
+      });
+      await engines.syncSeedEngines([
+        {
+          id: "playwright",
+          name: "Playwright",
+          url: "http://playwright-worker:3003",
+          modes: ["actions"],
+          defaultForModes: ["actions"],
+          maxConcurrency: 4,
+          enabled: true,
+        },
+      ]);
+
+      const tasks = new TasksService(kvdb, chromes, models, engines, dispatcherMock);
+      const worker = new KvdbTaskWorker(
+        kvdb,
+        chromes,
+        models,
+        dispatcherMock,
+        new ArtifactStorageService(kvdb),
+        tasks,
+        new ResultAnalyzerService(),
+        undefined,
+        { enableWorker: false },
+      );
+
+      const t = await tasks.createTask({
+        chromeId: "chr_race",
+        tabStrategy: "active",
+        mode: "actions",
+        actions: [{ type: "goto", url: "https://example.com" }],
+      });
+
+      const jobPromise = worker.processJob({
+        id: "j_race",
+        state: "active",
+        priority: 95,
+        runAt: Date.now(),
+        attempts: 1,
+        maxAttempts: 3,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        payload: { taskId: t.taskId },
+      });
+
+      // Let the 1500ms progress interval fire while execute() finishes at 1650ms, then resolve slow getProgress
+      await new Promise((r) => setTimeout(r, 1750));
+      resolveProgress({
+        taskId: t.taskId,
+        running: true,
+        step: 1,
+        maxSteps: 1,
+        action: "goto",
+        detail: "Late progress response",
+        logs: [],
+        updatedAt: new Date().toISOString(),
+      });
+
+      await jobPromise;
+      const finalStatus = await tasks.getTaskStatus(t.taskId);
+      expect(finalStatus.status).toBe("success");
+    } finally {
+      await kvdb.onModuleDestroy();
+    }
+  });
 });

@@ -11,6 +11,7 @@ from app.schemas import (
     EngineExecuteRequest,
     EngineExecutionStatus,
     EngineModelPayload,
+    ErrorCode,
     ExecutionLimits,
     HumanReason,
     ModelProvider,
@@ -415,3 +416,77 @@ async def test_agent_runner_option_a_closes_new_tabs_and_protects_last_tab(monke
     assert len(created_blank_calls) == 1
     assert closed_targets == ["TAB_ONLY"]
     assert [p["id"] for p in pages_state] == ["TAB_FRESH_BLANK"]
+
+
+async def test_agent_runner_target_missing_tab_and_new_tab_metadata(monkeypatch):
+    import app.agent_runner as ar_mod
+
+    pages_state: list[dict[str, Any]] = [
+        {"id": "TAB_OLD", "type": "page", "url": "https://old.example", "title": "Old"}
+    ]
+
+    class _MockResp:
+        def __init__(self, status_code: int, payload: Any = None) -> None:
+            self.status_code = status_code
+            self._payload = payload
+
+        @property
+        def is_success(self) -> bool:
+            return 200 <= self.status_code < 300
+
+        def raise_for_status(self) -> None:
+            if not self.is_success:
+                raise RuntimeError(f"HTTP {self.status_code}")
+
+        def json(self) -> Any:
+            return self._payload
+
+    def fake_get(url: str, timeout: float = 2.5) -> _MockResp:
+        if url.endswith("/json/list"):
+            return _MockResp(200, list(pages_state))
+        if "/json/close/" in url:
+            tid = url.rsplit("/", 1)[-1]
+            pages_state[:] = [p for p in pages_state if p["id"] != tid]
+            return _MockResp(200, "closing")
+        return _MockResp(404)
+
+    monkeypatch.setattr(ar_mod.httpx, "get", fake_get)
+
+    class _NewTabAgent:
+        async def run(self, **kwargs: Any) -> _FakeHistory:
+            pages_state.append(
+                {
+                    "id": "TAB_NEW",
+                    "type": "page",
+                    "url": "https://new.example",
+                    "title": "New Page",
+                }
+            )
+            return _FakeHistory(status="completed", text="Opened new tab", success=True)
+
+        async def close(self) -> None:
+            return None
+
+    runner = AgentRunner(
+        browser_factory=lambda cdp_url: _FakeBrowser(cdp_url, {"alive": True}),
+        agent_factory=lambda **kw: _NewTabAgent(),
+        llm_factory=lambda m: object(),
+    )
+
+    # 1. Missing targetId with tabStrategy=target must fail fast with ELEMENT_NOT_FOUND
+    missing_resp = await runner.execute(
+        _sample_request(tabStrategy="target", targetId="NON_EXISTENT"),
+        is_cancelled=lambda _: False,
+    )
+    assert missing_resp.executionStatus == EngineExecutionStatus.FAILED
+    assert missing_resp.errorCode == ErrorCode.ELEMENT_NOT_FOUND
+
+    # 2. tabStrategy=new reports newly opened tab's metadata even if TAB_OLD already existed
+    new_resp = await runner.execute(
+        _sample_request(tabStrategy="new", closeTabOnComplete=False),
+        is_cancelled=lambda _: False,
+    )
+    assert new_resp.executionStatus == EngineExecutionStatus.COMPLETED
+    assert new_resp.targetId == "TAB_NEW"
+    assert new_resp.finalUrl == "https://new.example"
+    assert new_resp.pageTitle == "New Page"

@@ -1077,16 +1077,31 @@ export function maskProxyUrl(rawUrl: string): string {
   return `${(proto ?? "http").toLowerCase()}://${auth}${host}${portPart}${pathSuffix ?? ""}`;
 }
 
+const NO_NEWLINES_RE = /^[^\r\n]+$/;
+
 export const CreateProxySchema = z
   .object({
     id: SafeIdentifierSchema.optional(),
     name: z.string().trim().min(1).max(120).optional(),
     mode: ProxyModeSchema.optional().default("local_port"),
     protocol: ProxyProtocolSchema.optional().default("http"),
-    host: z.string().trim().min(1).max(255).optional().default(DEFAULT_PROXY_HOST),
+    host: z
+      .string()
+      .trim()
+      .min(1)
+      .max(255)
+      .regex(/^\S+$/, "host must not contain whitespace")
+      .optional()
+      .default(DEFAULT_PROXY_HOST),
     port: z.number().int().min(1).max(65535).optional(),
-    url: z.string().trim().max(500).optional(),
-    bypass: z.string().trim().max(1000).optional().default(DEFAULT_PROXY_BYPASS),
+    url: z.string().trim().max(500).regex(NO_NEWLINES_RE, "url must not contain newlines").optional(),
+    bypass: z
+      .string()
+      .trim()
+      .max(1000)
+      .regex(/^[^\r\n]*$/, "bypass must not contain newlines")
+      .optional()
+      .default(DEFAULT_PROXY_BYPASS),
     notes: z.string().max(500).optional(),
   })
   .superRefine((val, ctx) => {
@@ -1112,10 +1127,21 @@ export const UpdateProxySchema = z
   .object({
     name: z.string().trim().min(1).max(120).optional(),
     protocol: ProxyProtocolSchema.optional(),
-    host: z.string().trim().min(1).max(255).optional(),
+    host: z
+      .string()
+      .trim()
+      .min(1)
+      .max(255)
+      .regex(/^\S+$/, "host must not contain whitespace")
+      .optional(),
     port: z.number().int().min(1).max(65535).optional(),
-    url: z.string().trim().max(500).optional(),
-    bypass: z.string().trim().max(1000).optional(),
+    url: z.string().trim().max(500).regex(NO_NEWLINES_RE, "url must not contain newlines").optional(),
+    bypass: z
+      .string()
+      .trim()
+      .max(1000)
+      .regex(/^[^\r\n]*$/, "bypass must not contain newlines")
+      .optional(),
     notes: z.string().max(500).nullable().optional(),
   })
   .superRefine((val, ctx) => {

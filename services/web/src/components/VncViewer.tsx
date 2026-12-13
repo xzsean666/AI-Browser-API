@@ -31,9 +31,45 @@ export function buildVncWebSocketUrl(
   return `${proto}//${host}:${apiPort || "3001"}${cleanPath}`;
 }
 
+export type VncStreamPresetId = "smooth" | "balanced" | "hq";
+
+export interface VncStreamPreset {
+  id: VncStreamPresetId;
+  label: string;
+  qualityLevel: number;
+  compressionLevel: number;
+}
+
+export const VNC_STREAM_PRESETS: readonly VncStreamPreset[] = [
+  {
+    id: "smooth",
+    label: "Smooth (Max FPS)",
+    qualityLevel: 1,
+    compressionLevel: 0,
+  },
+  {
+    id: "balanced",
+    label: "Balanced",
+    qualityLevel: 4,
+    compressionLevel: 1,
+  },
+  {
+    id: "hq",
+    label: "Crisp (HQ)",
+    qualityLevel: 8,
+    compressionLevel: 2,
+  },
+];
+
+export function getVncStreamPreset(id: VncStreamPresetId): VncStreamPreset {
+  return VNC_STREAM_PRESETS.find((p) => p.id === id) ?? VNC_STREAM_PRESETS[0]!;
+}
+
 interface RfbHandle {
   scaleViewport?: boolean;
   resizeSession?: boolean;
+  qualityLevel?: number;
+  compressionLevel?: number;
   clipboardPasteFrom?(text: string): void;
   disconnect(): void;
   addEventListener(type: string, listener: (evt?: unknown) => void): void;
@@ -60,6 +96,7 @@ export function VncViewer({
   const [clipText, setClipText] = useState("");
   const [clipHint, setClipHint] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [streamPreset, setStreamPreset] = useState<VncStreamPresetId>("smooth");
 
   useEffect(() => {
     return () => {
@@ -110,8 +147,11 @@ export function VncViewer({
 
       rfbRef.current?.disconnect();
       screenRef.current.innerHTML = "";
+      const preset = getVncStreamPreset(streamPreset);
       const rfb = new RFB(screenRef.current, wsUrl, { shared: true });
       rfb.scaleViewport = true;
+      rfb.qualityLevel = preset.qualityLevel;
+      rfb.compressionLevel = preset.compressionLevel;
       rfbRef.current = rfb;
 
       rfb.addEventListener("connect", () => setStatus("connected"));
@@ -134,6 +174,15 @@ export function VncViewer({
     rfbRef.current?.disconnect();
     rfbRef.current = null;
     setStatus("disconnected");
+  }
+
+  function handleStreamPresetChange(nextId: VncStreamPresetId) {
+    setStreamPreset(nextId);
+    const preset = getVncStreamPreset(nextId);
+    if (rfbRef.current) {
+      rfbRef.current.qualityLevel = preset.qualityLevel;
+      rfbRef.current.compressionLevel = preset.compressionLevel;
+    }
   }
 
   function handleToggleFullscreen() {
@@ -282,6 +331,20 @@ export function VncViewer({
               Fullscreen
             </button>
           )}
+          <select
+            aria-label="VNC stream quality preset"
+            className="select"
+            style={{ width: "auto", padding: "4px 8px", fontSize: 12 }}
+            value={streamPreset}
+            title="Smooth (Max FPS) minimizes latency & bandwidth; switch live anytime"
+            onChange={(e) => handleStreamPresetChange(e.target.value as VncStreamPresetId)}
+          >
+            {VNC_STREAM_PRESETS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
           {status === "connected" || status === "connecting" ? (
             <button type="button" className="btn secondary sm" onClick={handleDisconnect}>
               Disconnect
