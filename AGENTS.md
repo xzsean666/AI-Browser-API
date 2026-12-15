@@ -33,7 +33,7 @@
   - 严禁在 API 服务（`services/api`）直接挂载 `/var/run/docker.sock`；容器编排仅限 `services/browser-manager` 通过受限 `docker-socket-proxy` 访问，且仅可操作带 `ai-browser.managed=true` 标签的资源。
   - 严禁将 `chrome-*` 浏览器容器接入控制面/数据面网络（`ai-browser-control` / `ai-browser-data`），防止恶意网页 JS 通过 SSRF 访问 `docker-socket-proxy` 或底层数据库；所有内部服务（`browser-manager` 与各 Engine Worker）必须强制校验 `X-Internal-Token`。
   - 严禁在数据库、日志或 API 响应中明文暴露 LLM API Key。
-  - 严禁设计或实现绕过验证码（CAPTCHA）、MFA 或网站风控的机制；相关场景必须进入人工等待/接管流程。
+  - 如果需要用户登陆；相关场景必须进入人工等待/接管流程。
 
 ---
 

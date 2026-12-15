@@ -55,7 +55,7 @@
 
 以下能力在 V1 阶段不予实现：
 
-- **风控/验证绕过**：不实现任何自动破解 CAPTCHA、绕过 MFA 或对抗网站风控的机制；遇到风控统一进入 `waiting_verification` 交由人工处理。
+- **用户登陆绕过**：遇到如果登陆失效了,如果必须登陆那么进入`waiting_verification` 交由人工处理。
 - **Skyvern Worker 集成**：V1 聚焦构建语言无关的 Engine Adapter 契约并实现 `playwright-worker` 与 `browser-use-worker`；Skyvern 作为扩展引擎保留在引擎注册表扩展接口中。
 - **多租户细粒度 RBAC / 计费系统**：V1 采用单管理员控制台会话 + API Bearer Key 认证，不做复杂组织权限树与计费模块。
 - **Kubernetes / 多节点跨机编排**：V1 聚焦单机 Docker / Docker Compose 编排，`browser-manager` 通过接口预留未来集群调度扩展点。
